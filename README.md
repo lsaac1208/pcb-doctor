@@ -1,39 +1,128 @@
-# PCB Doctor · USB-C 首板上电验收
+# PCB Doctor · 嘉立创 EDA 首板上电与装配变体闭环验收工具
 
-检查嘉立创 EDA 工程中，指定装配版本是否装上 USB-C 5 V 受电接口的两条 CC 下拉电阻。工具从原理图网表定位引脚和电阻，再与由 EDA 导出的装配 BOM 比对。当前样例是原创的单页 CC 验证电路，验证范围为装配前的工程数据。
+**PCB Doctor** 是一款面向嘉立创 EDA 专业版（`.eprj3`）的确定性工程验收与受控修复工具，专注解决“原理图画对了，但装配变体漏装关键器件、去耦电容耐压不足或 BOM 封装/料号漂移，导致首板上电异常或贴片返工”的真实投板事故。
 
-参赛赛道为工具生态。#嘉立创EDA AI生态热身赛
+- **参赛赛道**：工具生态赛道（确定性规则内核 + 受控隔离写回 + 零依赖离线 HTML 报告）
+- **运行依赖**：仅需 **Python 3.9+**（零第三方依赖、离线即跑）；实时取证与写后重采需本机安装嘉立创 EDA 专业版桌面客户端（已实测 macOS `4.1.105`）
+- **统一参赛话题**：`#嘉立创EDA AI生态热身赛`（同步保留灵感库完整短语：`#嘉立创EDA CLI API AI硬件开发工具生态热身赛`）
 
-## 复现验收
+---
 
-需要 Python 3.9 或更新版本。使用仓库中的真实导出快照时，可以直接运行检查。
+## 与现有官方工具的清晰边界
+
+| 工具 | 定位 | PCB Doctor 的独有工程闭环 |
+| --- | --- | --- |
+| 官方 `easyeda-schematic-review-skill` | 只读原理图静态审查 | 交叉核验 **原理图 `.enet` × 装配变体 `.evar` × 实际导出 BOM** 三端一致性，证据缺失或变体混用时强制返回 `unknown`（退出码 `2`）拒绝放行 |
+| 官方 `eext-bom-compare` | 纯 BOM 表格位号对比 | 结合原理图电气拓扑定位失效引脚/网络（如 `J1.B5 → R2`、`U2.4 → 3V3_MCU → C3`），并支持 **前置条件校验 → 隔离副本 `.evar` 授权写回 → 前后差分与复验** |
+
+---
+
+## 快速上手（3 分钟无 EDA 客户端复现）
 
 ```sh
-python3 scripts/pcb_doctor.py check examples/usb-c-cc/basis.json --connector J1
-python3 scripts/pcb_doctor.py check examples/usb-c-cc/r2-dnp.json --connector J1
-python3 -B -m unittest discover -s tests -v
+git clone https://github.com/lsaac1208/pcb-doctor.git
+cd pcb-doctor
 ```
 
-| 验收案例 | 预期结果 | 退出码 |
+仓库包含两类离线测试数据：**USB-C 案例**（`examples/usb-c-cc/`）为原创 `.eprj3` 工程经嘉立创 EDA `4.1.105` **真实导出**的 `.enet` 2.0.0 与 BOM 快照；**MCU + LDO 电源树案例**（`examples/power-mcu/`）为严格按 `.enet` 2.0.0 结构**人工建模的离线夹具**（`bomSource=fixture-modeled`，不含对应 `.eprj3` 工程）。无嘉立创 EDA 客户端即可直接运行全套诊断、修复预览、离线报告与 30 项自动化单元测试：
+
+```sh
+# 1. 运行全部自动化验收测试（原有 4 项 + v0.2 核心引擎/修复/差分/HTML 安全测试）
+python3 -B -m unittest discover -s tests -v
+
+# 2. 案例 1（原创真工程 USB-C CC 装配变体）：正常通过 vs 故障拦截
+python3 scripts/pcb_doctor.py check examples/usb-c-cc/basis.json --connector J1
+python3 scripts/pcb_doctor.py check examples/usb-c-cc/r2-dnp.json --connector J1
+python3 scripts/pcb_doctor.py audit examples/usb-c-cc/r2-dnp.json --connector J1
+
+# 3. 案例 2（MCU + LDO 电源树人工建模夹具）：健康 100 分 vs 故障 55 分
+python3 scripts/pcb_doctor.py audit examples/power-mcu/healthy.json
+python3 scripts/pcb_doctor.py audit examples/power-mcu/faulty.json
+
+# 4. 案例 3（修复计划 → dry-run 预览 → 授权修复隔离副本 → 差分与离线 HTML 体检报告）
+rm -rf /tmp/pcb-repaired
+python3 scripts/pcb_doctor.py plan examples/usb-c-cc/r2-dnp.json --connector J1 > /tmp/pcb-plan.json
+python3 scripts/pcb_doctor.py fix 'examples/usb-c-cc/project/PCB Doctor USB-C CC Assembly Fixture.eprj3' \
+  --plan /tmp/pcb-plan.json --out /tmp/pcb-repaired --schematic Schematic1 --dry-run
+python3 scripts/pcb_doctor.py fix 'examples/usb-c-cc/project/PCB Doctor USB-C CC Assembly Fixture.eprj3' \
+  --plan /tmp/pcb-plan.json --out /tmp/pcb-repaired --schematic Schematic1 --approve
+# 离线环境以 basis.json 作为修复后期望快照代理；对修复副本执行真 EDA 重新取证请使用下方 fix --verify
+python3 scripts/pcb_doctor.py diff examples/usb-c-cc/r2-dnp.json examples/usb-c-cc/basis.json --connector J1 > /tmp/pcb-diff.json
+python3 scripts/pcb_doctor.py report examples/usb-c-cc/basis.json --diff /tmp/pcb-diff.json --connector J1 --out /tmp/pcb-report.html
+```
+
+打开 `/tmp/pcb-report.html` 即可查看**零外部资源依赖**（内联 CSS/JS 且启用 CSP `default-src 'none'`）的单页交互体检仪表盘，包含健康度环、修复前后分数跃升、网表零误改标识、状态筛选/搜索、器件 Datasheet 链接（含立创/原厂手册）、亮暗色切换与 Markdown 纪要导出。
+
+---
+
+## 核心命令一览
+
+| 子命令 | 作用 | 退出码约定 |
 | --- | --- | --- |
-| 基础版 `basis` | `J1.A5` 的 `R1` 和 `J1.B5` 的 `R2` 均通过 | `0` |
-| 故障版 `R2-DNP` | `J1.B5` 的下拉电阻 `R2` 由装配变体排除 | `1` |
-| 缺少目标 BOM | 报告证据不足 | `2` |
-| 将基础 BOM 误用为故障版 BOM | 报告两份 BOM 的差分与装配配置不符 | `2` |
+| `collect` | 通过嘉立创 EDA CLI 在临时副本中无头打开 `.eprj3`，导出真实 `.enet` 网表与变体 BOM | `0` 成功 / `2` 取证失败 |
+| `check` | 首版兼容命令：检查指定 USB-C 受电连接器分立 CC1/CC2 5.1 kΩ 下拉与装配 | `0` pass / `1` fail / `2` unknown |
+| `audit` | 多规则审查（`R-USBC-CC`、`R-PWR-DECOUP`、`R-BOM-SYNC`、`R-EVAR-DIFF`），输出 `report/v2` 与 0–100 健康度 | `0` pass / `1` fail / `2` unknown |
+| `plan` | 从审查证据生成带显式前置条件的修复计划 `repair-plan/v1` | `0` |
+| `fix` | 默认 `--dry-run` 预览；加 `--approve` 校验前置条件后仅在隔离 `--out` 副本修补 `.evar` 并核验源工程目录 SHA-256 零变动；加 `--verify` 调 EDA 重新取证并复验 | `0` 通过或有效 dry-run / `1` 复验仍 fail / `2` 前置条件不符或 rejected |
+| `diff` | 确定性比对两份证据/报告的网表等价性、BOM 增删、健康度变化与检查项翻转 | `0` |
+| `report` | 将 `evidence`、`report/v2` 或 `fix --verify` 闭环结果渲染为单页离线交互 HTML（输出含 `reportStatus`） | `0` 渲染成功 / `2` 输入不可读或缺少可渲染报告 |
 
-## 从嘉立创 EDA 工程重新取证
+---
 
-使用嘉立创 EDA 专业版桌面客户端。本机验证版本为 macOS 4.1.105。脚本在 `PATH` 和 macOS 应用安装位置查找 CLI，也可通过 `--eda-cli` 显式传入执行文件。
+## 从嘉立创 EDA 桌面客户端现场取证与写后复验
+
+本机已实测 macOS 嘉立创 EDA 专业版 `4.1.105`。程序自动在 `PATH`（`lceda-pro`）与 macOS 应用目录查找 CLI，也可通过 `--eda-cli` 指定路径，并在 EDA 子进程中剥离 `ELECTRON_RUN_AS_NODE`：
 
 ```sh
 project='examples/usb-c-cc/project/PCB Doctor USB-C CC Assembly Fixture.eprj3'
-python3 scripts/pcb_doctor.py collect "$project" --schematic Schematic1 --variant basis > /tmp/pcb-doctor-basis.json
-python3 scripts/pcb_doctor.py collect "$project" --schematic Schematic1 --variant R2-DNP > /tmp/pcb-doctor-dnp.json
-python3 scripts/pcb_doctor.py check /tmp/pcb-doctor-dnp.json --connector J1
+
+# 现场重新取证（源工程只读零改动）
+python3 scripts/pcb_doctor.py collect "$project" --schematic Schematic1 --variant basis > /tmp/live-basis.json
+python3 scripts/pcb_doctor.py collect "$project" --schematic Schematic1 --variant R2-DNP > /tmp/live-dnp.json
+
+# 生成计划并执行「授权隔离修复 + EDA 重新采集 + 差分复验」完整闭环
+rm -rf /tmp/live-repaired
+python3 scripts/pcb_doctor.py plan /tmp/live-dnp.json --connector J1 > /tmp/live-plan.json
+python3 scripts/pcb_doctor.py fix "$project" --plan /tmp/live-plan.json --out /tmp/live-repaired \
+  --schematic Schematic1 --approve --verify > /tmp/live-fix.json
+python3 scripts/pcb_doctor.py report /tmp/live-fix.json --out /tmp/live-closed-loop.html
 ```
 
-`collect` 在临时副本中打开工程，调用客户端导出 JLCEDA 网表和基础 BOM。测试版本的直接变体 BOM 接口超时。当前实现读取 EDA 保存的 `.evar`，将明确的漏装属性应用到临时副本，再调用客户端重新导出 BOM，核对导出差分是否完全符合 `.evar`。快照 `bomSource` 记录取证路径。
+> 注：嘉立创 EDA `4.1.105` 直接向 `getBomFile` 传入故障变体配置会超时。`collect` 已采用实测可靠的兼容路径：解析原理图目录下的原生 `.evar`，在临时工程副本上应用明确的 `{"Add into BOM":"no"}` 漏装记录，再调用客户端重新导出默认 BOM 并核对差集完全一致（详见 [嘉立创 EDA 导出研究](docs/easyeda-export-research.md)）。
 
-检查适用于已知为 5 V 受电端、采用独立分立下拉的 USB-C 母座。`--connector` 指定位号，`--ground` 默认为 `GND`。变体取证当前覆盖单图页、无嵌套分组的明确不装配记录。通过结果只覆盖 CC 下拉拓扑、标称值和装配记录。实板阶段将用 C-to-C 线对照两种装配、两个插入方向的 VBUS 和启动结果。
+---
 
-接口依据和实测记录见 [嘉立创 EDA 导出研究](docs/easyeda-export-research.md)。
+## 可运行的测试案例（≥ 3 组）
+
+| 案例 | 输入文件 | 运行命令 | 预期结果与退出码 |
+| --- | --- | --- | --- |
+| **案例 1 · USB-C 正常/故障变体（真实导出）** | `examples/usb-c-cc/basis.json`、`r2-dnp.json` 及原创 `.eprj3` 工程 | `python3 scripts/pcb_doctor.py audit examples/usb-c-cc/r2-dnp.json --connector J1` | 正常版 `pass`（`100` 分，退出码 `0`）；故障版 `fail`（`75` 分，退出码 `1`），定位 `J1.B5 → R2` 并产出 `FIX-001` |
+| **案例 2 · MCU + LDO 电源树多规则（建模夹具）** | `examples/power-mcu/healthy.json`、`faulty.json`（`bomSource=fixture-modeled`，无对应 `.eprj3`） | `python3 scripts/pcb_doctor.py audit examples/power-mcu/faulty.json` | 健康版 `pass`（`100` 分，退出码 `0`）；故障版 `fail`（`55` 分，退出码 `1`），拦截 `U2` 去耦电容 `C3` DNP、`C1` 耐压 6.3V < 7.5V 阈值、BOM 封装/料号漂移 |
+| **案例 3 · 异常防误放行 & 隔离修复闭环** | 缺失 BOM / 冒充基础 BOM / 共享分组 / 错位号前置条件 | `python3 -B -m unittest discover -s tests -v` | 异常证据强制返回 `unknown`（退出码 `2`）；前置条件不符拒绝写入（`rejected`，退出码 `2`）；合规审批仅改副本 `.evar`，源工程 SHA-256 零变动 |
+
+---
+
+## 目标验收表（可机测）
+
+| ID | 类别 | 权重 | 目标与二元验收条件 | 证据 / 命令 |
+| --- | --- | ---: | --- | --- |
+| **G1** | 核心 | 25% | **多规则精准诊断**：USB-C 正常版 `100` 分通过、故障版 `75` 分精准定位 `J1.B5→R2`；电源树健康版 `100` 分、故障版 `55` 分拦截去耦 DNP + 耐压不足 + BOM 漂移 | `audit` 与 `test_engine_and_repair.py` / `test_acceptance.py` |
+| **G2** | 核心 | 25% | **证据不足与冒充零误放行**：缺少目标 BOM、用基础 BOM 冒充故障 BOM、重复/多余位号等均返回 `unknown`（退出码 `2`）并阻断修复计划 | `check` / `audit` 单测与临时对抗脚本 |
+| **G3** | 核心 | 25% | **前置条件门禁与隔离修复闭环**：`--dry-run` 零写入；`--approve` 仅清除目标变体独占 `.evar` 漏装记录，源工程所有文件 SHA-256 零变动；不符前置条件返回 `rejected`（退出码 `2`）；`diff` 验证网表零误改且健康度跃升至 `100` | `plan` + `fix` + `diff` 及 `RepairTests` |
+| **G4** | 核心 | 15% | **离线交付与安全报告**：零外链单页交互 HTML 报告支持健康度环、筛选搜索、修复前后闭环面板、严格 XSS 转义与 `http(s)` 链接白名单 | `report` 与 `test_report_html.py` |
+| **G5** | 延伸 | 10% | **社区实测与现场演示**：至少 1 名外部试用者按任务卡完成复现留 Issue；演示视频覆盖正常、故障、异常拦截及条件反转闭环；尝试至少 1 个外部 `.eprj3` 工程并如实记录边界 | [大众评审任务卡](docs/public-review-task-card.md) + Issue + 视频 |
+
+---
+
+## 当前明确边界（不做与后续规划）
+
+- **当前明确不做**：PCB 走线/铺铜自动修改、Gerber/钻孔物理场求解、多图页或嵌套/共享分组的 `.evar` 自动写回、替代器件类变体写回、以及依赖外部大模型 API 的主观裁判。此外，`fix` 对源工程所在目录做整目录哈希与隔离复制，**要求每个 `.eprj3` 工程独占独立目录**（遵循嘉立创文件夹工程默认规范）。
+- **后续演进**：补齐验证小板 PCB 版图与打样正反插实测、升级复测新版嘉立创 EDA 客户端（`4.1.117+` / `4.1.123+` 原生变体 BOM 接口）、扩充真实开源 `.eprj3` 外部夹具。
+
+---
+
+## 仓库文档索引
+
+- [官网立项申报书与可机测验收表](docs/proposal-and-acceptance.md)
+- [大众评审 10 分钟统一任务卡与反馈模板](docs/public-review-task-card.md)
+- [嘉立创 EDA 4.1.105 导出研究与实测记录](docs/easyeda-export-research.md)
