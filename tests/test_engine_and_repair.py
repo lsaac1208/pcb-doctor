@@ -1,0 +1,359 @@
+import contextlib
+import copy
+import io
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+from types import ModuleType
+import unittest
+from unittest.mock import patch
+
+from pcb_doctor import bom_items
+from pcb_doctor.diff import compare
+from pcb_doctor.repair import fix, project_digest
+from pcb_doctor.rules import audit
+from scripts import pcb_doctor as cli
+
+
+ROOT = Path(__file__).resolve().parents[1]
+USB = ROOT / "examples" / "usb-c-cc"
+POWER = ROOT / "examples" / "power-mcu"
+SOURCE = USB / "project" / "PCB Doctor USB-C CC Assembly Fixture.eprj3"
+EVAR = Path("sch/Schematic1/Schematic1.evar")
+PAGE = Path("sch/Schematic1/P1.esch2")
+
+
+def load(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def components(data):
+    return {item["props"]["Designator"]: item for item in data["netlist"]["components"].values()}
+
+
+def findings(report, rule, status=None):
+    return [item for item in report["checks"] if item["ruleId"] == rule
+            and (not status or item["status"] == status)]
+
+
+def run_cli(*args, code=0):
+    run = subprocess.run([sys.executable, "-B", str(ROOT / "scripts" / "pcb_doctor.py"), *map(str, args)],
+                         capture_output=True, text=True, cwd=ROOT.parent)
+    if run.returncode != code:
+        raise AssertionError(f"Expected exit {code}, got {run.returncode}\n{run.stdout}\n{run.stderr}")
+    return json.loads(run.stdout)
+
+
+class AuditTests(unittest.TestCase):
+    def test_usb_auto_detection_and_gated_plan(self):
+        report = audit(load(USB / "r2-dnp.json"))
+        self.assertEqual((report["schema"], report["status"], report["healthScore"]),
+                         ("pcb-doctor/report/v2", "fail", 75))
+        cc = findings(report, "R-USBC-CC")
+        self.assertEqual([(item["id"], item["status"]) for item in cc],
+                         [("USBC-CC-A5", "pass"), ("USBC-CC-B5", "fail")])
+        self.assertEqual(cc[1]["target"], {"designator": "R2", "pin": "J1.B5", "net": "CC2"})
+        self.assertEqual((cc[1]["evidence"]["basisPresent"], cc[1]["evidence"]["effectivePresent"]), (True, False))
+        self.assertEqual(report["summary"]["fixableCount"], 1)
+        plan = report["repairPlan"]
+        self.assertTrue(plan["applicable"])
+        self.assertEqual(plan["variant"], "R2-DNP")
+        action, = plan["actions"]
+        self.assertEqual((action["actionId"], action["kind"], action["designator"]),
+                         ("FIX-001", "restore-variant-assembly", "R2"))
+        self.assertEqual(action["preconditions"],
+                         {"inBasisBom": True, "inEffectiveBom": False, "evarOverride": {"Add into BOM": "no"}})
+        self.assertFalse(findings(report, "R-PWR-DECOUP"))
+
+    def test_usb_short_missing_resistor_and_mismatched_parts(self):
+        data = load(USB / "basis.json")
+        parts = components(data)
+        parts["J1"]["pinInfoMap"]["B5"]["net"] = "CC1"
+        self.assertEqual(len(findings(audit(data), "R-USBC-CC", "fail")), 2)
+        parts["J1"]["pinInfoMap"]["B5"]["net"] = "CC2"
+        parts["R2"]["pinInfoMap"]["1"]["net"] = ""
+        self.assertEqual(len(findings(audit(data), "R-USBC-CC", "fail")), 1)
+        parts["R2"]["pinInfoMap"]["1"]["net"] = "CC2"
+        parts["R2"]["props"]["Supplier Part"] = "C1"
+        self.assertEqual(len(findings(audit(data), "R-USBC-CC", "fail")), 1)
+        parts["R2"]["props"]["Supplier Part"] = "C23186"
+        data["basisBom"] = data["basisBom"].replace("5.1kΩ", "10kΩ")
+        data["effectiveBom"] = data["basisBom"]
+        for ref in ("R1", "R2"):
+            parts[ref]["props"]["Value"] = "10kΩ"
+        self.assertEqual(len(findings(audit(data), "R-USBC-CC", "fail")), 2)
+
+    def test_usb_zero_ohm_bridge(self):
+        data = load(USB / "basis.json")
+        bridge = copy.deepcopy(components(data)["R1"])
+        bridge["props"].update(Designator="R3", Value="0R")
+        bridge["pinInfoMap"]["2"]["net"] = "CC2"
+        data["netlist"]["components"]["bridge"] = bridge
+        data["basisBom"] += "3\t1\t0Ω\tR3\tR0603\t0R\t0R\tUNI-ROYAL\tC23186\tLCSC\n"
+        data["effectiveBom"] = data["basisBom"]
+        self.assertEqual(len(findings(audit(data), "R-USBC-CC", "fail")), 2)
+
+    def test_power_dnp_low_voltage_and_bom_drift(self):
+        healthy = audit(load(POWER / "healthy.json"))
+        self.assertEqual((healthy["status"], healthy["healthScore"]), ("pass", 100))
+        self.assertFalse(findings(healthy, "R-USBC-CC"))
+        self.assertFalse(healthy["repairPlan"]["applicable"])
+        report = audit(load(POWER / "faulty.json"))
+        self.assertEqual((report["status"], report["healthScore"]), ("fail", 55))
+        low, absent = findings(report, "R-PWR-DECOUP", "fail")
+        self.assertEqual((low["target"]["designator"], low["evidence"]["minimumVoltage"]), ("C1", 7.5))
+        self.assertEqual((absent["target"]["designator"], absent["evidence"]["effectivePresent"]), ("C3", False))
+        action, = report["repairPlan"]["actions"]
+        self.assertEqual(action["designator"], "C3")
+        drift, = findings(report, "R-BOM-SYNC", "fail")
+        self.assertEqual(set(drift["evidence"]["discrepancies"]["effectiveBom"]), {"Footprint", "Supplier Part"})
+
+    def test_power_capacitor_not_drawn_and_missing_trace(self):
+        data = load(POWER / "healthy.json")
+        data["netlist"]["components"] = {
+            key: value for key, value in data["netlist"]["components"].items()
+            if value["props"]["Designator"] != "C3"
+        }
+        data["basisBom"] = "\n".join(line for line in data["basisBom"].splitlines() if "\tC3\t" not in line)
+        data["effectiveBom"] = data["basisBom"]
+        components(data)["U2"]["props"].pop("Datasheet")
+        report = audit(data)
+        absent, = findings(report, "R-PWR-DECOUP", "fail")
+        self.assertEqual(absent["evidence"]["capacitors"], [])
+        self.assertFalse(absent["fixable"])
+        trace, = findings(report, "R-BOM-SYNC", "fail")
+        self.assertEqual((trace["id"], trace["severity"]), ("BOM-TRACE-U2", "warning"))
+
+    def test_two_pin_power_header_does_not_supply_decoupling(self):
+        data = load(POWER / "healthy.json")
+        part = components(data)["C1"]
+        part["props"]["Designator"] = "CN1"
+        data["basisBom"] = data["basisBom"].replace("C1,C2", "CN1,C2")
+        data["effectiveBom"] = data["basisBom"]
+        missing, = findings(audit(data), "R-PWR-DECOUP", "fail")
+        self.assertEqual(missing["target"]["net"], "5V")
+
+    def test_bom_without_dnp_and_unknown_blocks_plan(self):
+        data = load(USB / "r2-dnp.json")
+        data["omittedRefs"] = []
+        report = audit(data)
+        self.assertEqual((report["status"], report["healthScore"]), ("unknown", 50))
+        self.assertTrue(findings(report, "R-EVAR-DIFF", "unknown"))
+        self.assertTrue(findings(report, "R-BOM-SYNC", "fail"))
+        self.assertFalse(report["repairPlan"]["applicable"])
+
+    def test_wrong_variant_duplicate_and_empty_boms_are_unknown(self):
+        for case in ("wrong variant", "duplicate BOM", "duplicate declared", "empty BOM", "extra ref"):
+            with self.subTest(case=case):
+                data = load(USB / "r2-dnp.json")
+                if case == "wrong variant":
+                    data["effectiveBom"] = data["basisBom"]
+                elif case == "duplicate BOM":
+                    data["effectiveBom"] += data["effectiveBom"].splitlines()[1] + "\n"
+                elif case == "duplicate declared":
+                    data["omittedRefs"].append("R2")
+                elif case == "empty BOM":
+                    data["effectiveBom"] = data["effectiveBom"].splitlines()[0] + "\n"
+                else:
+                    data["effectiveBom"] += data["effectiveBom"].splitlines()[2].replace("\tR1\t", "\tR3\t") + "\n"
+                report = audit(data)
+                self.assertEqual(report["status"], "unknown")
+                self.assertFalse(report["repairPlan"]["applicable"])
+
+    def test_unmatched_connector_and_voltage_without_nominal(self):
+        data = load(POWER / "healthy.json")
+        self.assertTrue(findings(audit(data, "J42"), "R-USBC-CC", "unknown"))
+        for part in components(data).values():
+            for pin in part["pinInfoMap"].values():
+                if pin["net"] == "5V":
+                    pin["net"] = "UNNAMED_INPUT"
+        report = audit(data)
+        rating, = findings(report, "R-PWR-DECOUP", "unknown")
+        self.assertEqual(rating["target"]["designator"], "C1")
+
+
+class RepairTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.project = self.root / "source" / SOURCE.name
+        shutil.copytree(SOURCE.parent, self.project.parent)
+        self.output = self.root / "output"
+        self.plan = audit(load(USB / "r2-dnp.json"))["repairPlan"]
+        self.plan_path = self.root / "plan.json"
+        self.plan_path.write_text(json.dumps(self.plan), encoding="utf-8")
+
+    def test_preview_and_patch_preserve_the_source_and_other_records(self):
+        evar = self.project.parent / EVAR
+        unrelated = b'\n{"type":"OTHER","id":"keep"}||{"content":"preserve||exactly"}|'
+        evar.write_bytes(evar.read_bytes() + unrelated)
+        original = project_digest(self.project.parent)
+        raw = evar.read_bytes()
+        args = ("fix", self.project, "--plan", self.plan_path, "--out", self.output)
+        self.assertEqual(run_cli(*args, "--dry-run")["status"], "dry-run")
+        preview = run_cli(*args)
+        action, = preview["actions"]
+        self.assertTrue(action["valid"])
+        self.assertEqual(len(action["records"]), 2)
+        self.assertFalse(self.output.exists())
+        self.output.mkdir()
+        result = run_cli(*args, "--approve")
+        self.assertTrue(result["sourceUnchanged"])
+        self.assertEqual(project_digest(self.project.parent), original)
+        self.assertEqual(result["sourceSha256Before"], result["sourceSha256After"])
+        self.assertEqual(result["outputSha256"], project_digest(self.output)["sha256"])
+        self.assertEqual((result["verification"], result["changedFiles"]), ("offline", [EVAR.as_posix()]))
+        patched = (self.output / EVAR).read_bytes()
+        drops = {record["line"] for record in action["records"]}
+        self.assertEqual(patched, b"".join(line for number, line in enumerate(
+            raw.splitlines(keepends=True), 1) if number not in drops))
+        self.assertTrue(patched.endswith(unrelated))
+        replay = fix(self.output / SOURCE.name, self.plan, self.root / "second", approve=True)
+        self.assertEqual(replay["status"], "rejected")
+        self.assertTrue(replay["actions"][0]["preconditions"]["uniqueDesignator"])
+        self.assertFalse(replay["actions"][0]["preconditions"]["evarOverride"])
+
+    def test_reject_mismatched_preconditions_without_writing(self):
+        for mismatch in ("designator", "schematic", "override", "basis evidence"):
+            with self.subTest(mismatch=mismatch):
+                plan = copy.deepcopy(self.plan)
+                if mismatch == "designator":
+                    plan["actions"][0]["designator"] = "R9"
+                elif mismatch == "schematic":
+                    plan["schematic"] = "Schematic1_1"
+                elif mismatch == "override":
+                    plan["actions"][0]["preconditions"]["evarOverride"] = {"Add into BOM": "yes"}
+                else:
+                    plan["actions"][0]["preconditions"]["inBasisBom"] = 1
+                result = fix(self.project, plan, self.output, approve=True)
+                self.assertEqual(result["status"], "rejected")
+                self.assertFalse(self.output.exists())
+        self.plan["actions"][0]["designator"] = "R9"
+        self.plan_path.write_text(json.dumps(self.plan), encoding="utf-8")
+        result = run_cli("fix", self.project, "--plan", self.plan_path, "--out", self.output, "--approve", code=2)
+        self.assertFalse(result["preconditionsPassed"])
+
+    def test_dry_run_exits_2_when_preconditions_fail_or_inputs_missing(self):
+        self.plan["actions"][0]["designator"] = "R9"
+        self.plan_path.write_text(json.dumps(self.plan), encoding="utf-8")
+        dry = run_cli("fix", self.project, "--plan", self.plan_path, "--out", self.output, "--dry-run", code=2)
+        self.assertEqual(dry["status"], "dry-run")
+        self.assertFalse(dry["preconditionsPassed"])
+        missing_dry = run_cli("fix", self.root / "missing.eprj3", "--plan", self.root / "missing.json",
+                              "--out", self.output, "--dry-run", code=2)
+        self.assertEqual(missing_dry["status"], "dry-run")
+
+    def test_reject_ambiguous_ref_and_groups_shared_with_other_variants(self):
+        page = self.project.parent / PAGE
+        original = page.read_bytes()
+        page.write_bytes(original.replace(b'"value":"R1","keyVisible"', b'"value":"R2","keyVisible"'))
+        result = fix(self.project, self.plan, self.output, approve=True)
+        self.assertFalse(result["actions"][0]["preconditions"]["uniqueDesignator"])
+        self.assertFalse(self.output.exists())
+        page.write_bytes(original)
+        evar = self.project.parent / EVAR
+        index = b'{"type":"GROUP_INDEX","ticket":393,"id":"d800fced380302d4"}||{"zIndex":1}|'
+        evar.write_bytes(evar.read_bytes().replace(index, index +
+                         b'\n{"type":"GROUP_INDEX","id":"shared-variant"}||{"zIndex":2}|'))
+        result = fix(self.project, self.plan, self.output, approve=True)
+        self.assertFalse(result["actions"][0]["preconditions"]["exclusiveToVariant"])
+        self.assertEqual(result["status"], "rejected")
+        self.assertFalse(self.output.exists())
+
+    def test_verify_collects_before_and_after_and_rejects_out_of_scope_changes(self):
+        captures = []
+
+        def collect_evidence(path, schematic, variant, executable):
+            capture = load(USB / "r2-dnp.json")
+            page_id = "37b3d8ca8f4b0850"
+            raw = {"schematic": schematic, "schematicId": "7b8a9999ffc2462b", "pageId": page_id,
+                   "refs": {"64441e980b7b28fa": "R2"}}
+            omissions = cli.variant_omissions(path, raw, variant)
+            capture["omittedRefs"] = sorted(omissions.values())
+            if not omissions:
+                capture["effectiveBom"] = capture["basisBom"]
+            captures.append(path)
+            return capture
+
+        result = fix(self.project, self.plan, self.output, approve=True, verify=True, collector=collect_evidence)
+        self.assertEqual((result["status"], result["verification"]), ("pass", "eda"))
+        self.assertEqual(result["report"]["healthScore"], 100)
+        self.assertEqual(result["evidence"]["omittedRefs"], [])
+        self.assertTrue(result["diff"]["verifiedClean"])
+        self.assertEqual(captures[0], self.project.resolve())
+        self.assertNotEqual(captures[1], captures[0])
+        self.assertEqual(captures[1].name, self.project.name)
+
+        def collect_changed_netlist(*args):
+            data = collect_evidence(*args)
+            if not data["omittedRefs"]:
+                components(data)["R1"]["pinInfoMap"]["1"]["net"] = "UNRELATED_NET"
+            return data
+
+        other = self.root / "must-not-publish"
+        rejected = fix(self.project, self.plan, other, approve=True, verify=True, collector=collect_changed_netlist)
+        self.assertEqual(rejected["status"], "rejected")
+        self.assertFalse(other.exists())
+
+
+class DiffAndCliTests(unittest.TestCase):
+    def test_clean_diff_and_detection_of_unrelated_changes(self):
+        before, after = load(USB / "r2-dnp.json"), load(USB / "basis.json")
+        result = compare(before, after, "J1")
+        self.assertEqual(result["schema"], "pcb-doctor/diff/v1")
+        self.assertTrue(result["verifiedClean"])
+        self.assertTrue(result["netlistUnchanged"])
+        self.assertEqual(result["bomDiff"], {"added": ["R2"], "removed": [], "changed": []})
+        self.assertEqual(result["scoreDelta"], 25)
+        transition, = result["checkTransitions"]
+        self.assertEqual((transition["id"], transition["from"], transition["to"]), ("USBC-CC-B5", "fail", "pass"))
+        after["effectiveBom"] = after["effectiveBom"].replace("C165948", "C1")
+        drift = compare(before, after)
+        self.assertIn("bom-changed:J1", drift["unrelatedChanges"])
+        self.assertFalse(drift["verifiedClean"])
+        components(after)["J1"]["pinInfoMap"]["A5"]["net"] = "CHANGED"
+        self.assertFalse(compare(before, after)["netlistUnchanged"])
+
+    def test_report_only_diff_cannot_prove_netlist_and_bom(self):
+        before, after = [audit(load(USB / name)) for name in ("r2-dnp.json", "basis.json")]
+        result = compare(before, after)
+        self.assertEqual(result["before"]["omittedRefs"], ["R2"])
+        self.assertEqual(result["scoreDelta"], 25)
+        self.assertFalse(result["netlistUnchanged"])
+        self.assertFalse(result["verifiedClean"])
+
+    def test_cli_audit_plan_and_diff(self):
+        bad_usb = run_cli("audit", USB / "r2-dnp.json", "--connector", "J1", code=1)
+        self.assertEqual(bad_usb["healthScore"], 75)
+        self.assertEqual(run_cli("audit", POWER / "faulty.json", code=1)["healthScore"], 55)
+        self.assertEqual(run_cli("audit", POWER / "healthy.json")["healthScore"], 100)
+        self.assertEqual(run_cli("audit", USB / "basis.json", "--connector", "J9", code=2)["status"], "unknown")
+        self.assertEqual(run_cli("plan", USB / "r2-dnp.json"), bad_usb["repairPlan"])
+        diff = run_cli("diff", USB / "r2-dnp.json", USB / "basis.json", "--connector", "J1")
+        self.assertTrue(diff["verifiedClean"])
+        self.assertIn("R2", bom_items(load(USB / "basis.json")["effectiveBom"]))
+
+    def test_report_soft_import_receives_audit_and_optional_diff(self):
+        module = ModuleType("pcb_doctor.report_html")
+        received = []
+
+        def render(report, *, diff_data):
+            received.append((report, diff_data))
+            return "<html>PCB Doctor</html>"
+
+        module.render_html_report = render
+        with tempfile.TemporaryDirectory() as folder, patch.dict(sys.modules, {module.__name__: module}):
+            out = Path(folder) / "report.html"
+            diff_path = Path(folder) / "diff.json"
+            diff = compare(load(USB / "r2-dnp.json"), load(USB / "basis.json"))
+            diff_path.write_text(json.dumps(diff), encoding="utf-8")
+            args = ["pcb_doctor", "report", str(USB / "basis.json"), "--out", str(out), "--diff", str(diff_path)]
+            with patch.object(sys, "argv", args), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(cli.main(), 0)
+            self.assertEqual(out.read_text(), "<html>PCB Doctor</html>")
+            self.assertEqual(received[0][0]["healthScore"], 100)
+            self.assertEqual(received[0][1], diff)

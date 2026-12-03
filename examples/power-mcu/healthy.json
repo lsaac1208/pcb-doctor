@@ -1,0 +1,601 @@
+{
+  "schema": "pcb-doctor/easyeda-assembly/v1",
+  "edaVersion": "4.1.105",
+  "project": "PCB Doctor Power MCU Fixture.eprj3",
+  "schematic": "Schematic1",
+  "variant": {
+    "value": "basis",
+    "text": "基础配置"
+  },
+  "netlist": {
+    "version": "2.0.0",
+    "projectId": "75eb49f35ae45b308880403e7685888c",
+    "components": {
+      "gge1": {
+        "props": {
+          "Designator": "J1",
+          "Unique ID": "gge1",
+          "Name": "={Manufacturer Part}",
+          "DeviceName": "B2B-PH-K-S(LF)(SN)",
+          "Manufacturer Part": "B2B-PH-K-S(LF)(SN)",
+          "Manufacturer": "JST",
+          "Supplier Part": "C131337",
+          "Supplier": "LCSC",
+          "FootprintName": "CONN-TH_2P-P2.00_B2B-PH-K-S",
+          "Datasheet": "https://www.jst-mfg.com/product/pdf/eng/ePH.pdf",
+          "Convert to PCB": "yes",
+          "Add into BOM": "yes",
+          "PCB Layer": "Default"
+        },
+        "pinInfoMap": {
+          "1": {
+            "name": "1",
+            "number": "1",
+            "net": "5V",
+            "pinClass": "",
+            "pinDifferentialPairClass": "",
+            "props": {
+              "Pin Number": "1"
+            }
+          },
+          "2": {
+            "name": "2",
+            "number": "2",
+            "net": "GND",
+            "pinClass": "",
+            "pinDifferentialPairClass": "",
+            "props": {
+              "Pin Number": "2"
+            }
+          }
+        }
+      },
+      "gge2": {
+        "props": {
+          "Designator": "U1",
+          "Unique ID": "gge2",
+          "Name": "={Manufacturer Part}",
+          "DeviceName": "AP2112K-3.3TRG1",
+          "Manufacturer Part": "AP2112K-3.3TRG1",
+          "Manufacturer": "DIODES",
+          "Supplier Part": "C51118",
+          "Supplier": "LCSC",
+          "FootprintName": "SOT-23-5_L2.9-W1.6-P0.95-LS2.8-BR",
+          "Datasheet": "https://www.diodes.com/datasheet/download/AP2112.pdf",
+          "Convert to PCB": "yes",
+          "Add into BOM": "yes",
+          "PCB Layer": "Default"
+        },
+        "pinInfoMap": {
+          "1": {
+            "name": "VIN",
+            "number": "1",
+            "net": "5V",
+            "pinClass": "",
+            "pinDifferentialPairClass": "",
+            "props": {
+              "Pin Number": "1"
+            }
+          },
+          "2": {
+            "name": "GND",
+            "number": "2",
+            "net": "GND",
+            "pinClass": "",
+            "pinDifferentialPairClass": "",
+            "props": {
+              "Pin Number": "2"
+            }
+          },
+          "3": {
+            "name": "EN",
+            "number": "3",
+            "net": "5V",
+            "pinClass": "",
+            "pinDifferentialPairClass": "",
+            "props": {
+              "Pin Number": "3"
+            }
+          },
+          "4": {
+            "name": "NC",
+            "number": "4",
+            "net": "",
+            "pinClass": "",
+            "pinDifferentialPairClass": "",
+            "props": {
+              "Pin Number": "4"
+            }
+          },
+          "5": {
+            "name": "VOUT",
+            "number": "5",
+            "net": "3V3",
+            "pinClass": "",
+            "pinDifferentialPairClass": "",
+            "props": {
+              "Pin Number": "5"
+            }
+          }
+        }
+      },
+      "gge3": {
+        "props": {
+          "Designator": "FB1",
+          "Unique ID": "gge3",
+          "Name": "={Value}",
+          "DeviceName": "BLM18AG601SN1D",
+          "Manufacturer Part": "BLM18AG601SN1D",
+          "Manufacturer": "Murata",
+          "Supplier Part": "C19330",
+          "Supplier": "LCSC",
+          "FootprintName": "L0603",
+          "Datasheet": "https://pim.murata.com/en-global/pim/details/?partNum=BLM18AG601SN1D",
+          "Convert to PCB": "yes",
+          "Add into BOM": "yes",
+          "PCB Layer": "Default",
+          "Value": "600Ω@100MHz"
+        },
+        "pinInfoMap": {
+          "1": {
+            "name": "1",
+            "number": "1",
+            "net": "3V3",
+            "pinClass": "",
+            "pinDifferentialPairClass": "",
+            "props": {
+              "Pin Number": "1"
+            }
+          },
+          "2": {
+            "name": "2",
+            "number": "2",
+            "net": "3V3_MCU",
+            "pinClass": "",
+            "pinDifferentialPairClass": "",
+            "props": {
+              "Pin Number": "2"
+            }
+          }
+        }
+      },
+      "gge4": {
+        "props": {
+          "Designator": "U2",
+          "Unique ID": "gge4",
+          "Name": "={Manufacturer Part}",
+          "DeviceName": "STM32G030F6P6",
+          "Manufacturer Part": "STM32G030F6P6",
+          "Manufacturer": "ST",
+          "Supplier Part": "C724040",
+          "Supplier": "LCSC",
+          "FootprintName": "TSSOP-20_L6.5-W4.4-P0.65-LS6.4-BL",
+          "Datasheet": "https://www.st.com/resource/en/datasheet/stm32g030f6.pdf",
+          "Convert to PCB": "yes",
+          "Add into BOM": "yes",
+          "PCB Layer": "Default"
+        },
+        "pinInfoMap": {
+          "1": {
+            "name": "PB7/PB8",
+            "number": "1",
+            "net": "",
+            "pinClass": "",
+            "pinDifferentialPairClass": "",
+            "props": {
+              "Pin Number": "1"
+            }
+          },
+          "2": {
+            "name": "PB9/PC14-OSC32_IN",
+            "number": "2",
+            "net": "",
+            "pinClass": "",
+            "pinDifferentialPairClass": "",
+            "props": {
+              "Pin Number": "2"
+            }
+          },
+          "3": {
+            "name": "PC15-OSC32_OUT",
+            "number": "3",
+            "net": "",
+            "pinClass": "",
+            "pinDifferentialPairClass": "",
+            "props": {
+              "Pin Number": "3"
+            }
+          },
+          "4": {
+            "name": "VDD/VDDA",
+            "number": "4",
+            "net": "3V3_MCU",
+            "pinClass": "",
+            "pinDifferentialPairClass": "",
+            "props": {
+              "Pin Number": "4"
+            }
+          },
+          "5": {
+            "name": "VSS/VSSA",
+            "number": "5",
+            "net": "GND",
+            "pinClass": "",
+            "pinDifferentialPairClass": "",
+            "props": {
+              "Pin Number": "5"
+            }
+          },
+          "6": {
+            "name": "NRST",
+            "number": "6",
+            "net": "NRST",
+            "pinClass": "",
+            "pinDifferentialPairClass": "",
+            "props": {
+              "Pin Number": "6"
+            }
+          },
+          "7": {
+            "name": "PA0",
+            "number": "7",
+            "net": "",
+            "pinClass": "",
+            "pinDifferentialPairClass": "",
+            "props": {
+              "Pin Number": "7"
+            }
+          },
+          "8": {
+            "name": "PA1",
+            "number": "8",
+            "net": "",
+            "pinClass": "",
+            "pinDifferentialPairClass": "",
+            "props": {
+              "Pin Number": "8"
+            }
+          },
+          "9": {
+            "name": "PA2",
+            "number": "9",
+            "net": "UART_TX",
+            "pinClass": "",
+            "pinDifferentialPairClass": "",
+            "props": {
+              "Pin Number": "9"
+            }
+          },
+          "10": {
+            "name": "PA3",
+            "number": "10",
+            "net": "UART_RX",
+            "pinClass": "",
+            "pinDifferentialPairClass": "",
+            "props": {
+              "Pin Number": "10"
+            }
+          },
+          "11": {
+            "name": "PA4",
+            "number": "11",
+            "net": "",
+            "pinClass": "",
+            "pinDifferentialPairClass": "",
+            "props": {
+              "Pin Number": "11"
+            }
+          },
+          "12": {
+            "name": "PA5",
+            "number": "12",
+            "net": "",
+            "pinClass": "",
+            "pinDifferentialPairClass": "",
+            "props": {
+              "Pin Number": "12"
+            }
+          },
+          "13": {
+            "name": "PA6",
+            "number": "13",
+            "net": "",
+            "pinClass": "",
+            "pinDifferentialPairClass": "",
+            "props": {
+              "Pin Number": "13"
+            }
+          },
+          "14": {
+            "name": "PA7",
+            "number": "14",
+            "net": "",
+            "pinClass": "",
+            "pinDifferentialPairClass": "",
+            "props": {
+              "Pin Number": "14"
+            }
+          },
+          "15": {
+            "name": "PB0/PB1/PB2/PA8",
+            "number": "15",
+            "net": "",
+            "pinClass": "",
+            "pinDifferentialPairClass": "",
+            "props": {
+              "Pin Number": "15"
+            }
+          },
+          "16": {
+            "name": "PA11[PA9]",
+            "number": "16",
+            "net": "",
+            "pinClass": "",
+            "pinDifferentialPairClass": "",
+            "props": {
+              "Pin Number": "16"
+            }
+          },
+          "17": {
+            "name": "PA12[PA10]",
+            "number": "17",
+            "net": "",
+            "pinClass": "",
+            "pinDifferentialPairClass": "",
+            "props": {
+              "Pin Number": "17"
+            }
+          },
+          "18": {
+            "name": "PA13",
+            "number": "18",
+            "net": "SWDIO",
+            "pinClass": "",
+            "pinDifferentialPairClass": "",
+            "props": {
+              "Pin Number": "18"
+            }
+          },
+          "19": {
+            "name": "PA15/PA14-BOOT0",
+            "number": "19",
+            "net": "SWCLK",
+            "pinClass": "",
+            "pinDifferentialPairClass": "",
+            "props": {
+              "Pin Number": "19"
+            }
+          },
+          "20": {
+            "name": "PB3/PB4/PB5/PB6",
+            "number": "20",
+            "net": "",
+            "pinClass": "",
+            "pinDifferentialPairClass": "",
+            "props": {
+              "Pin Number": "20"
+            }
+          }
+        }
+      },
+      "gge5": {
+        "props": {
+          "Designator": "C1",
+          "Unique ID": "gge5",
+          "Name": "={Value}",
+          "DeviceName": "CL10B105KA8NNNC",
+          "Manufacturer Part": "CL10B105KA8NNNC",
+          "Manufacturer": "Samsung Electro-Mechanics",
+          "Supplier Part": "C29936",
+          "Supplier": "LCSC",
+          "FootprintName": "C0603",
+          "Datasheet": "https://product.samsungsem.com/mlcc/CL10B105KA8NNN.do",
+          "Convert to PCB": "yes",
+          "Add into BOM": "yes",
+          "PCB Layer": "Default",
+          "Value": "1µF",
+          "Voltage Rating": "25V",
+          "Temperature Coefficient": "X7R"
+        },
+        "pinInfoMap": {
+          "1": {
+            "name": "1",
+            "number": "1",
+            "net": "5V",
+            "pinClass": "",
+            "pinDifferentialPairClass": "",
+            "props": {
+              "Pin Number": "1"
+            }
+          },
+          "2": {
+            "name": "2",
+            "number": "2",
+            "net": "GND",
+            "pinClass": "",
+            "pinDifferentialPairClass": "",
+            "props": {
+              "Pin Number": "2"
+            }
+          }
+        }
+      },
+      "gge6": {
+        "props": {
+          "Designator": "C2",
+          "Unique ID": "gge6",
+          "Name": "={Value}",
+          "DeviceName": "CL10B105KA8NNNC",
+          "Manufacturer Part": "CL10B105KA8NNNC",
+          "Manufacturer": "Samsung Electro-Mechanics",
+          "Supplier Part": "C29936",
+          "Supplier": "LCSC",
+          "FootprintName": "C0603",
+          "Datasheet": "https://product.samsungsem.com/mlcc/CL10B105KA8NNN.do",
+          "Convert to PCB": "yes",
+          "Add into BOM": "yes",
+          "PCB Layer": "Default",
+          "Value": "1µF",
+          "Voltage Rating": "25V",
+          "Temperature Coefficient": "X7R"
+        },
+        "pinInfoMap": {
+          "1": {
+            "name": "1",
+            "number": "1",
+            "net": "3V3",
+            "pinClass": "",
+            "pinDifferentialPairClass": "",
+            "props": {
+              "Pin Number": "1"
+            }
+          },
+          "2": {
+            "name": "2",
+            "number": "2",
+            "net": "GND",
+            "pinClass": "",
+            "pinDifferentialPairClass": "",
+            "props": {
+              "Pin Number": "2"
+            }
+          }
+        }
+      },
+      "gge7": {
+        "props": {
+          "Designator": "C3",
+          "Unique ID": "gge7",
+          "Name": "={Value}",
+          "DeviceName": "CC0603KRX7R9BB104",
+          "Manufacturer Part": "CC0603KRX7R9BB104",
+          "Manufacturer": "YAGEO",
+          "Supplier Part": "C14663",
+          "Supplier": "LCSC",
+          "FootprintName": "C0603",
+          "Datasheet": "https://datasheet.lcsc.com/datasheet/pdf/23ccee80ee542e7cf156a772bb589942.pdf",
+          "Convert to PCB": "yes",
+          "Add into BOM": "yes",
+          "PCB Layer": "Default",
+          "Value": "100nF",
+          "Rated Voltage": "50V",
+          "Temperature Coefficient": "X7R"
+        },
+        "pinInfoMap": {
+          "1": {
+            "name": "1",
+            "number": "1",
+            "net": "3V3_MCU",
+            "pinClass": "",
+            "pinDifferentialPairClass": "",
+            "props": {
+              "Pin Number": "1"
+            }
+          },
+          "2": {
+            "name": "2",
+            "number": "2",
+            "net": "GND",
+            "pinClass": "",
+            "pinDifferentialPairClass": "",
+            "props": {
+              "Pin Number": "2"
+            }
+          }
+        }
+      }
+    },
+    "designRule": {
+      "trackPhysics": {
+        "copperThickness1oz": {
+          "name": "copperThickness1oz",
+          "isDefault": true,
+          "unit": "mm",
+          "strokeValue": {
+            "common": {
+              "min": 0.127,
+              "max": 2.54,
+              "default": 0.254
+            }
+          }
+        },
+        "copperThickness2oz": {
+          "name": "copperThickness2oz",
+          "isDefault": false,
+          "unit": "mm",
+          "strokeValue": {
+            "common": {
+              "min": 0.203,
+              "max": 2.54,
+              "default": 0.254
+            }
+          }
+        }
+      },
+      "netRule": {
+        "3V3": {
+          "net": "3V3",
+          "ruleMap": {
+            "TrackPhysics": ""
+          }
+        },
+        "3V3_MCU": {
+          "net": "3V3_MCU",
+          "ruleMap": {
+            "TrackPhysics": ""
+          }
+        },
+        "5V": {
+          "net": "5V",
+          "ruleMap": {
+            "TrackPhysics": ""
+          }
+        },
+        "GND": {
+          "net": "GND",
+          "ruleMap": {
+            "TrackPhysics": ""
+          }
+        },
+        "NRST": {
+          "net": "NRST",
+          "ruleMap": {
+            "TrackPhysics": ""
+          }
+        },
+        "SWCLK": {
+          "net": "SWCLK",
+          "ruleMap": {
+            "TrackPhysics": ""
+          }
+        },
+        "SWDIO": {
+          "net": "SWDIO",
+          "ruleMap": {
+            "TrackPhysics": ""
+          }
+        },
+        "UART_RX": {
+          "net": "UART_RX",
+          "ruleMap": {
+            "TrackPhysics": ""
+          }
+        },
+        "UART_TX": {
+          "net": "UART_TX",
+          "ruleMap": {
+            "TrackPhysics": ""
+          }
+        }
+      }
+    },
+    "differentialPair": {},
+    "netClass": {},
+    "equalLengthNetGroup": {},
+    "differentialPairGroups": {}
+  },
+  "basisBom": "No.\tQuantity\tComment\tDesignator\tFootprint\tValue\tManufacturer Part\tManufacturer\tSupplier Part\tSupplier\n1\t1\tB2B-PH-K-S(LF)(SN)\tJ1\tCONN-TH_2P-P2.00_B2B-PH-K-S\t\tB2B-PH-K-S(LF)(SN)\tJST\tC131337\tLCSC\n2\t1\tAP2112K-3.3TRG1\tU1\tSOT-23-5_L2.9-W1.6-P0.95-LS2.8-BR\t\tAP2112K-3.3TRG1\tDIODES\tC51118\tLCSC\n3\t1\t600Ω@100MHz\tFB1\tL0603\t600Ω@100MHz\tBLM18AG601SN1D\tMurata\tC19330\tLCSC\n4\t1\tSTM32G030F6P6\tU2\tTSSOP-20_L6.5-W4.4-P0.65-LS6.4-BL\t\tSTM32G030F6P6\tST\tC724040\tLCSC\n5\t2\t1µF\tC1,C2\tC0603\t1µF\tCL10B105KA8NNNC\tSamsung Electro-Mechanics\tC29936\tLCSC\n6\t1\t100nF\tC3\tC0603\t100nF\tCC0603KRX7R9BB104\tYAGEO\tC14663\tLCSC\n",
+  "effectiveBom": "No.\tQuantity\tComment\tDesignator\tFootprint\tValue\tManufacturer Part\tManufacturer\tSupplier Part\tSupplier\n1\t1\tB2B-PH-K-S(LF)(SN)\tJ1\tCONN-TH_2P-P2.00_B2B-PH-K-S\t\tB2B-PH-K-S(LF)(SN)\tJST\tC131337\tLCSC\n2\t1\tAP2112K-3.3TRG1\tU1\tSOT-23-5_L2.9-W1.6-P0.95-LS2.8-BR\t\tAP2112K-3.3TRG1\tDIODES\tC51118\tLCSC\n3\t1\t600Ω@100MHz\tFB1\tL0603\t600Ω@100MHz\tBLM18AG601SN1D\tMurata\tC19330\tLCSC\n4\t1\tSTM32G030F6P6\tU2\tTSSOP-20_L6.5-W4.4-P0.65-LS6.4-BL\t\tSTM32G030F6P6\tST\tC724040\tLCSC\n5\t2\t1µF\tC1,C2\tC0603\t1µF\tCL10B105KA8NNNC\tSamsung Electro-Mechanics\tC29936\tLCSC\n6\t1\t100nF\tC3\tC0603\t100nF\tCC0603KRX7R9BB104\tYAGEO\tC14663\tLCSC\n",
+  "omittedRefs": [],
+  "bomSource": "fixture-modeled"
+}

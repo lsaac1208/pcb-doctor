@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
 import argparse
-import csv
-import io
 import json
 import os
 from pathlib import Path
@@ -10,17 +8,16 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from decimal import Decimal
 
 
-SCHEMA = "pcb-doctor/easyeda-assembly/v1"
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from pcb_doctor import EvidenceError, RD_OHMS, SCHEMA, bom_items, read_ohms
+
+
 CAPTURE = Path(__file__).with_name("easyeda_capture.js").resolve()
 MAC_CLI = Path("/Applications/嘉立创EDA(专业版).app/Contents/MacOS/LCEDA-Pro")
-RD_OHMS = Decimal(5100)
-
-
-class EvidenceError(Exception):
-    """The available evidence cannot support a verdict."""
 
 
 def eda_call(executable, *args):
@@ -112,30 +109,6 @@ def variant_omissions(project, capture, variant_id):
     return omissions
 
 
-def bom_items(raw):
-    if not isinstance(raw, str) or not raw.strip():
-        raise EvidenceError("缺少 BOM 导出证据")
-    raw = raw.lstrip("\ufeff")
-    delimiter = "\t" if "\t" in raw.splitlines()[0] else ","
-    rows = csv.DictReader(io.StringIO(raw), delimiter=delimiter)
-    fields = ("Value", "Footprint", "Manufacturer Part", "Supplier Part")
-    required = {"Designator", "Quantity", *fields}
-    if not required.issubset(rows.fieldnames or []):
-        raise EvidenceError("BOM 缺少位号、数量或器件标识列")
-    items = {}
-    for row in rows:
-        refs = [ref.strip() for ref in row["Designator"].split(",")]
-        if not all(refs) or int(row["Quantity"]) != len(refs):
-            raise EvidenceError("BOM 行的位号和数量不一致")
-        for ref in refs:
-            if ref in items:
-                raise EvidenceError(f"BOM 位号重复：{ref}")
-            items[ref] = {field: row[field].strip() for field in fields}
-    if not items:
-        raise EvidenceError("BOM 没有任何可核验的装配项")
-    return items
-
-
 def checked_boms(evidence):
     basis = bom_items(evidence["basisBom"])
     effective = bom_items(evidence["effectiveBom"])
@@ -198,13 +171,6 @@ def collect(project, schematic, requested_variant, executable):
                 eda_call(executable, "session", "close", "--session", session_id, "--destroy")
             except (EvidenceError, OSError, subprocess.TimeoutExpired) as error:
                 print(f"关闭临时 EDA 会话失败：{error}", file=sys.stderr)
-
-
-def read_ohms(value):
-    match = re.fullmatch(r"(\d+(?:\.\d+)?)\s*(k?)\s*(?:Ω|ohms?)?", value, re.IGNORECASE)
-    if not match:
-        return None
-    return Decimal(match[1]) * (1000 if match[2] else 1)
 
 
 def check(evidence, connector, ground):
@@ -285,8 +251,12 @@ def check(evidence, connector, ground):
     }
 
 
+def read_json(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
 def main():
-    parser = argparse.ArgumentParser(description="验证分立下拉的 USB-C 5 V 受电接口")
+    parser = argparse.ArgumentParser(description="核验嘉立创 EDA 原理图与装配证据")
     commands = parser.add_subparsers(dest="command", required=True)
     export = commands.add_parser("collect", help="用嘉立创 EDA 导出原理图网表和装配 BOM")
     export.add_argument("project", type=Path)
@@ -297,18 +267,87 @@ def main():
     review.add_argument("evidence", type=Path)
     review.add_argument("--connector", required=True)
     review.add_argument("--ground", default="GND")
+    report_commands = {
+        "audit": "检查 USB-C、电源去耦、BOM 和装配变体",
+        "plan": "从证据生成受控修复计划",
+        "diff": "比较两份装配证据或审查报告",
+        "report": "渲染 HTML 审查报告",
+    }
+    for name, help_text in report_commands.items():
+        command = commands.add_parser(name, help=help_text)
+        if name == "diff":
+            command.add_argument("before", type=Path)
+            command.add_argument("after", type=Path)
+        else:
+            command.add_argument("evidence", type=Path)
+        if name == "report":
+            command.add_argument("--out", type=Path, required=True)
+            command.add_argument("--diff", type=Path)
+        command.add_argument("--connector")
+        command.add_argument("--ground", default="GND")
+
+    restore = commands.add_parser("fix", help="在隔离工程目录中恢复变体装配")
+    restore.add_argument("project", type=Path)
+    restore.add_argument("--plan", type=Path, required=True)
+    restore.add_argument("--out", type=Path, required=True)
+    restore.add_argument("--schematic")
+    approval = restore.add_mutually_exclusive_group()
+    approval.add_argument("--approve", action="store_true")
+    approval.add_argument("--dry-run", action="store_true")
+    restore.add_argument("--verify", action="store_true")
+    restore.add_argument("--eda-cli", type=Path)
     args = parser.parse_args()
 
     try:
         if args.command == "collect":
             result = collect(args.project, args.schematic, args.variant, args.eda_cli)
-        else:
+        elif args.command == "check":
             evidence = json.loads(args.evidence.read_text(encoding="utf-8"))
             result = check(evidence, args.connector, args.ground)
+        elif args.command == "fix":
+            from pcb_doctor.repair import fix
+
+            result = fix(args.project, read_json(args.plan), args.out, schematic=args.schematic,
+                         approve=args.approve, verify=args.verify, eda_cli=args.eda_cli, collector=collect)
+        elif args.command == "diff":
+            from pcb_doctor.diff import compare
+
+            result = compare(read_json(args.before), read_json(args.after), args.connector, args.ground)
+        else:
+            from pcb_doctor.rules import REPORT_SCHEMA, audit
+
+            data = read_json(args.evidence)
+            if args.command == "report":
+                try:
+                    from pcb_doctor.report_html import render_html_report
+                except ModuleNotFoundError as error:
+                    if error.name != "pcb_doctor.report_html":
+                        raise
+                    raise EvidenceError("当前版本未安装 HTML 报告渲染模块") from error
+                if isinstance(data, dict) and "verification" in data and "report" not in data:
+                    raise EvidenceError("该 fix 结果未开启 --verify，缺少可渲染的审查报告")
+                if isinstance(data, dict) and isinstance(data.get("report"), dict) and data["report"].get("schema") == REPORT_SCHEMA:
+                    report = data["report"]
+                    difference = read_json(args.diff) if args.diff else data.get("diff")
+                else:
+                    report = data if isinstance(data, dict) and data.get("schema") == REPORT_SCHEMA else audit(
+                        data, args.connector, args.ground)
+                    difference = read_json(args.diff) if args.diff else None
+                args.out.parent.mkdir(parents=True, exist_ok=True)
+                args.out.write_text(render_html_report(report, diff_data=difference), encoding="utf-8")
+                result = {"status": "pass", "reportStatus": report["status"], "output": str(args.out)}
+            else:
+                report = audit(data, args.connector, args.ground)
+                result = report["repairPlan"] if args.command == "plan" else report
     except (EvidenceError, OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError, AttributeError) as error:
-        result = {"status": "unknown", "message": str(error)}
+        status = "unknown"
+        if args.command == "fix":
+            status = "rejected" if args.approve else "dry-run"
+        result = {"status": status, "message": str(error)}
     print(json.dumps(result, ensure_ascii=False, indent=2))
-    return {"pass": 0, "fail": 1, "unknown": 2}.get(result.get("status"), 0)
+    if args.command == "fix" and result.get("status") == "dry-run" and result.get("preconditionsPassed") is not True:
+        return 2
+    return {"pass": 0, "fail": 1, "unknown": 2, "rejected": 2}.get(result.get("status"), 0)
 
 
 if __name__ == "__main__":
