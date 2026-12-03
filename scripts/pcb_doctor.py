@@ -1,0 +1,315 @@
+#!/usr/bin/env python3
+import argparse
+import csv
+import io
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from decimal import Decimal
+
+
+SCHEMA = "pcb-doctor/easyeda-assembly/v1"
+CAPTURE = Path(__file__).with_name("easyeda_capture.js").resolve()
+MAC_CLI = Path("/Applications/嘉立创EDA(专业版).app/Contents/MacOS/LCEDA-Pro")
+RD_OHMS = Decimal(5100)
+
+
+class EvidenceError(Exception):
+    """The available evidence cannot support a verdict."""
+
+
+def eda_call(executable, *args):
+    env = os.environ.copy()
+    env.pop("ELECTRON_RUN_AS_NODE", None)
+    result = subprocess.run(
+        [str(executable), *args], capture_output=True, encoding="utf-8", env=env, timeout=75
+    )
+    try:
+        envelope = json.loads(result.stdout)
+    except ValueError as error:
+        raise EvidenceError(f"嘉立创 EDA 没有返回 JSON（退出码 {result.returncode}）") from error
+    if result.returncode or envelope.get("ok") is not True:
+        raise EvidenceError(envelope.get("error", {}).get("message", "嘉立创 EDA 调用失败"))
+    return envelope["value"]
+
+
+def selected_variant(capture, requested):
+    matches = [
+        variant for variant in capture["variants"]
+        if requested in (variant["value"], variant["text"])
+    ]
+    if len(matches) != 1:
+        raise EvidenceError(f"未能唯一确定装配变体 {requested}")
+    return matches[0]
+
+
+def variant_omissions(project, capture, variant_id):
+    if variant_id == "basis":
+        return {}
+
+    schematic = capture["schematic"]
+    source = project.parent / "sch" / schematic / f"{schematic}.evar"
+    if not source.is_file():
+        raise EvidenceError(f"缺少装配变体文件 {source.name}")
+
+    docs = {}
+    records = None
+    for line in source.read_text(encoding="utf-8-sig").splitlines():
+        if not line.strip():
+            continue
+        outer, inner = line.rstrip("|").split("||", 1)
+        head, data = json.loads(outer), json.loads(inner)
+        if head["type"] == "DOCHEAD":
+            key = (data["docType"], data["uuid"])
+            if key in docs:
+                raise EvidenceError("装配变体包含重复文档")
+            records = docs[key] = {}
+        elif records is None:
+            raise EvidenceError("装配变体记录缺少文档头")
+        else:
+            key = (head["type"], head["id"])
+            if key in records:
+                raise EvidenceError("装配变体记录含有多个版本")
+            records[key] = data
+
+    variant = docs.get(("VARIANT", variant_id), {})
+    meta = variant.get(("META", "META")) or {}
+    if meta.get("schematicId") != capture["schematicId"]:
+        raise EvidenceError("装配变体和当前原理图无法对应")
+    grouped = variant.get(("VARIANT_GROUPED", "VARIANT_GROUPED")) or {}
+    if grouped.get("notGrouped"):
+        raise EvidenceError("当前版本仅支持显式分组的装配变体")
+
+    omissions = {}
+    for (doc_type, group_id), group in docs.items():
+        if doc_type != "COMPONENT_GROUP":
+            continue
+        meta = group.get(("META", "META")) or {}
+        if meta.get("parent") or meta.get("schematicId") != capture["schematicId"]:
+            raise EvidenceError("当前版本仅支持单图页、无嵌套的装配变体")
+        linked = group.get(("GROUP_INDEX", variant_id)) is not None
+        if meta.get("belong") != variant_id and not linked:
+            continue
+
+        expected = f'{capture["pageId"]}@{group_id}'
+        for (kind, key), changes in docs.items():
+            if kind != "COMPONENT_GROUP_DATA" or not key.endswith(f"@{group_id}"):
+                continue
+            if key != expected:
+                raise EvidenceError("装配变体引用了其它实例图页")
+            for (record_type, component_id), data in changes.items():
+                if record_type != "GROUP_DATA" or data in ({}, None):
+                    continue
+                ref = capture["refs"].get(component_id)
+                if data != {"Add into BOM": "no"} or not ref:
+                    raise EvidenceError("装配变体存在无法核验的器件改动")
+                omissions[component_id] = ref
+    return omissions
+
+
+def bom_items(raw):
+    if not isinstance(raw, str) or not raw.strip():
+        raise EvidenceError("缺少 BOM 导出证据")
+    raw = raw.lstrip("\ufeff")
+    delimiter = "\t" if "\t" in raw.splitlines()[0] else ","
+    rows = csv.DictReader(io.StringIO(raw), delimiter=delimiter)
+    fields = ("Value", "Footprint", "Manufacturer Part", "Supplier Part")
+    required = {"Designator", "Quantity", *fields}
+    if not required.issubset(rows.fieldnames or []):
+        raise EvidenceError("BOM 缺少位号、数量或器件标识列")
+    items = {}
+    for row in rows:
+        refs = [ref.strip() for ref in row["Designator"].split(",")]
+        if not all(refs) or int(row["Quantity"]) != len(refs):
+            raise EvidenceError("BOM 行的位号和数量不一致")
+        for ref in refs:
+            if ref in items:
+                raise EvidenceError(f"BOM 位号重复：{ref}")
+            items[ref] = {field: row[field].strip() for field in fields}
+    if not items:
+        raise EvidenceError("BOM 没有任何可核验的装配项")
+    return items
+
+
+def checked_boms(evidence):
+    basis = bom_items(evidence["basisBom"])
+    effective = bom_items(evidence["effectiveBom"])
+    excluded = set(evidence["omittedRefs"])
+    if not excluded <= basis.keys():
+        raise EvidenceError("变体引用了基础 BOM 中不存在的器件")
+    if effective != {ref: item for ref, item in basis.items() if ref not in excluded}:
+        raise EvidenceError("重新导出的 BOM 与变体声明的装配差异不符")
+    return basis, effective
+
+
+def collect(project, schematic, requested_variant, executable):
+    project = project.resolve(strict=True)
+    if project.suffix.lower() != ".eprj3" or not project.is_file():
+        raise EvidenceError("请选择嘉立创 EDA 的 .eprj3 工程索引")
+    executable = executable or Path(shutil.which("lceda-pro") or MAC_CLI)
+    if not executable.is_file():
+        raise EvidenceError("找不到嘉立创 EDA CLI，请通过 --eda-cli 指定其执行文件")
+    executable = executable.resolve()
+
+    with tempfile.TemporaryDirectory(prefix="pcb-doctor-") as temp:
+        copy = Path(temp) / project.name
+        shutil.copy2(project, copy)
+        for folder in ("sch", "pcb", "panel"):
+            source = project.parent / folder
+            if source.is_dir():
+                shutil.copytree(source, copy.parent / folder)
+
+        session = eda_call(executable, "open", "--path", str(copy), "--headless", "true")
+        session_id = session["sessionId"]
+        invoke = ("invoke", "--session", session_id, "--timeout", "60000", "--code-file", str(CAPTURE))
+        try:
+            if Path(session["path"]).resolve() != copy.resolve():
+                raise EvidenceError("EDA 会话没有打开临时工程副本")
+            params = {"schematic": schematic, "projectPath": session["path"]}
+            raw = eda_call(executable, *invoke, "--args", json.dumps(params))
+            variant = selected_variant(raw, requested_variant)
+            omissions = variant_omissions(copy, raw, variant["value"])
+            effective = raw["basisBom"]
+            if omissions:
+                params = {"pageId": raw["pageId"], "omit": omissions}
+                effective = eda_call(executable, *invoke, "--args", json.dumps(params))
+
+            capture = {
+                "schema": SCHEMA,
+                "edaVersion": raw["edaVersion"],
+                "project": project.name,
+                "schematic": raw["schematic"],
+                "variant": variant,
+                "netlist": raw["netlist"],
+                "basisBom": raw["basisBom"],
+                "effectiveBom": effective,
+                "omittedRefs": sorted(omissions.values()),
+                "bomSource": "easyeda-scratch-project" if omissions else "easyeda-basis",
+            }
+            checked_boms(capture)
+            return capture
+        finally:
+            try:
+                eda_call(executable, "session", "close", "--session", session_id, "--destroy")
+            except (EvidenceError, OSError, subprocess.TimeoutExpired) as error:
+                print(f"关闭临时 EDA 会话失败：{error}", file=sys.stderr)
+
+
+def read_ohms(value):
+    match = re.fullmatch(r"(\d+(?:\.\d+)?)\s*(k?)\s*(?:Ω|ohms?)?", value, re.IGNORECASE)
+    if not match:
+        return None
+    return Decimal(match[1]) * (1000 if match[2] else 1)
+
+
+def check(evidence, connector, ground):
+    if evidence.get("schema") != SCHEMA or evidence["netlist"].get("version") != "2.0.0":
+        raise EvidenceError("证据或嘉立创原理图网表格式不受支持")
+    basis, effective = checked_boms(evidence)
+    components = {}
+    for component in evidence["netlist"]["components"].values():
+        ref = component["props"].get("Designator")
+        if not ref:
+            continue
+        if ref in components:
+            raise EvidenceError(f"网表位号重复：{ref}")
+        components[ref] = component
+    if connector not in components or connector not in effective:
+        raise EvidenceError(f"网表或目标 BOM 缺少受电接口 {connector}")
+
+    connector_pins = list(components[connector]["pinInfoMap"].values())
+    if not any(pin["name"].upper() == "GND" and pin["net"] == ground for pin in connector_pins):
+        raise EvidenceError(f"接口 {connector} 的 GND 引脚无法与指定网络 {ground} 对应")
+    pins = {}
+    for role in ("CC1", "CC2"):
+        matches = [pin for pin in connector_pins if pin["name"].upper() == role]
+        if len(matches) != 1:
+            raise EvidenceError(f"不能在 {connector} 上唯一识别 {role}")
+        pins[role] = matches[0]
+
+    findings = []
+    tied = pins["CC1"]["net"] and pins["CC1"]["net"] == pins["CC2"]["net"]
+    for role, pin in pins.items():
+        net = pin["net"]
+        result = {"role": role, "pin": f'{connector}.{pin["number"]}', "net": net}
+        if tied or not net or net == ground:
+            findings.append(dict(result, status="fail", message="CC 引脚缺少独立受电网络"))
+            continue
+
+        resistors = []
+        for ref, component in components.items():
+            terminals = list(component["pinInfoMap"].values())
+            if re.fullmatch(r"R\d+", ref) and len(terminals) == 2:
+                if {terminal["net"] for terminal in terminals} == {net, ground}:
+                    resistors.append(ref)
+        if len(resistors) != 1:
+            findings.append(dict(result, status="unknown", message="无法唯一识别分立下拉电阻"))
+            continue
+
+        ref = resistors[0]
+        result["resistor"] = ref
+        if ref not in basis:
+            findings.append(dict(result, status="unknown", message="基础 BOM 缺少该位号"))
+        elif ref not in effective:
+            findings.append(dict(result, status="fail", message="该变体明示不装配必需的下拉电阻"))
+        else:
+            part = effective[ref]
+            props = components[ref]["props"]
+            value = read_ohms(part["Value"])
+            result.update(value=part["Value"], supplierPart=part["Supplier Part"])
+            if (value is None or value != read_ohms(str(props.get("Value", "")))
+                    or not part["Supplier Part"] or part["Supplier Part"] != props.get("Supplier Part")):
+                findings.append(dict(result, status="unknown", message="网表与 BOM 的电阻取值或料号无法对应"))
+            elif value != RD_OHMS:
+                findings.append(dict(result, status="fail", message="下拉电阻的标称值应为 5.1 kΩ"))
+            else:
+                findings.append(dict(result, status="pass", message="找到独立 5.1 kΩ 下拉及装配记录"))
+
+    statuses = {finding["status"] for finding in findings}
+    status = "pass"
+    if "fail" in statuses:
+        status = "fail"
+    elif "unknown" in statuses:
+        status = "unknown"
+    return {
+        "status": status,
+        "project": evidence["project"],
+        "schematic": evidence["schematic"],
+        "variant": evidence["variant"]["text"],
+        "checks": findings,
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description="验证分立下拉的 USB-C 5 V 受电接口")
+    commands = parser.add_subparsers(dest="command", required=True)
+    export = commands.add_parser("collect", help="用嘉立创 EDA 导出原理图网表和装配 BOM")
+    export.add_argument("project", type=Path)
+    export.add_argument("--schematic", required=True)
+    export.add_argument("--variant", default="basis")
+    export.add_argument("--eda-cli", type=Path)
+    review = commands.add_parser("check", help="根据已导出的证据检查 USB-C CC 下拉")
+    review.add_argument("evidence", type=Path)
+    review.add_argument("--connector", required=True)
+    review.add_argument("--ground", default="GND")
+    args = parser.parse_args()
+
+    try:
+        if args.command == "collect":
+            result = collect(args.project, args.schematic, args.variant, args.eda_cli)
+        else:
+            evidence = json.loads(args.evidence.read_text(encoding="utf-8"))
+            result = check(evidence, args.connector, args.ground)
+    except (EvidenceError, OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError, AttributeError) as error:
+        result = {"status": "unknown", "message": str(error)}
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return {"pass": 0, "fail": 1, "unknown": 2}.get(result.get("status"), 0)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

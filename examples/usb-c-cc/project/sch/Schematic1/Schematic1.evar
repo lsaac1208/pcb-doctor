@@ -1,0 +1,15 @@
+{"type":"DOCHEAD"}||{"docType":"COMPONENT_GROUP_DATA","client":"916b1c80ff17928f","uuid":"37b3d8ca8f4b0850@34ab3646f21d799b","updateTime":1796318102655,"version":"1796318102655","editVersion":"4.1.105","user":{}}|
+{"type":"GROUP_DATA","ticket":387,"id":"64441e980b7b28fa"}||{"Add into BOM":"no"}|
+{"type":"DOCHEAD"}||{"docType":"COMPONENT_GROUP_DATA","client":"916b1c80ff17928f","uuid":"37b3d8ca8f4b0850@e691c3daf9feda6c","updateTime":1796318136508,"version":"1796318136508","editVersion":"4.1.105","user":{}}|
+{"type":"GROUP_DATA","ticket":394,"id":"64441e980b7b28fa"}||{"Add into BOM":"no"}|
+{"type":"DOCHEAD"}||{"docType":"COMPONENT_GROUP","client":"916b1c80ff17928f","uuid":"34ab3646f21d799b","updateTime":1796318122504,"version":"1796318122504","editVersion":"4.1.105","user":{}}|
+{"type":"META","ticket":384,"id":"META"}||{"title":"CC2-R2","schematicId":"7b8a9999ffc2462b","belong":"","parent":""}|
+{"type":"META_Z_INDEX","ticket":385,"id":"META_Z_INDEX"}||{"zIndex":1}|
+{"type":"GROUP_INDEX","ticket":393,"id":"d800fced380302d4"}||{"zIndex":1}|
+{"type":"DOCHEAD"}||{"docType":"VARIANT","client":"916b1c80ff17928f","uuid":"d800fced380302d4","updateTime":1796318117478,"version":"1796318117478","editVersion":"4.1.105","user":{}}|
+{"type":"META","ticket":388,"id":"META"}||{"title":"R2-DNP","schematicId":"7b8a9999ffc2462b","description":""}|
+{"type":"META_Z_INDEX","ticket":389,"id":"META_Z_INDEX"}||{"zIndex":1}|
+{"type":"VARIANT_GROUPED","ticket":390,"id":"VARIANT_GROUPED"}||{"notGrouped":false}|
+{"type":"DOCHEAD"}||{"docType":"COMPONENT_GROUP","client":"916b1c80ff17928f","uuid":"e691c3daf9feda6c","updateTime":1796318136508,"version":"1796318136508","editVersion":"4.1.105","user":{}}|
+{"type":"META","ticket":391,"id":"META"}||{"title":"","schematicId":"7b8a9999ffc2462b","belong":"d800fced380302d4","parent":""}|
+{"type":"META_Z_INDEX","ticket":392,"id":"META_Z_INDEX"}||{"zIndex":0}
