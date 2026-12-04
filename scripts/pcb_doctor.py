@@ -394,6 +394,15 @@ def main():
     preorder.add_argument("--pcb", help="可选 PCB 名称")
     preorder.add_argument("--html-out", type=Path, help="可选：同步输出离线单页 HTML 总检仪表盘")
 
+    firmware = commands.add_parser("firmware-check", help="核验 XIAO BLE Sense v1.1 的 Zephyr IMU 配置与板级装配")
+    firmware.add_argument("build_dir", type=Path, help="同一构建输出的 build/zephyr 目录")
+    firmware.add_argument("--pcb", required=True, type=Path, help="XIAO Sense v1.1 的 .kicad_pcb")
+    firmware.add_argument("--schematic", required=True, type=Path, help="含 U1、U3 的 KiCad 原理图子页")
+    firmware.add_argument("--bom", type=Path, help="核对发单位号、器件值和封装")
+    firmware.add_argument("--image", type=Path, help="与所选构建 zephyr.bin 核对的待烧录原始 BIN")
+
+    firmware.add_argument("--html-out", type=Path, help="输出固件、焊盘与订单的离线核验报告")
+
     commands.add_parser("mcp", help="启动零依赖 stdio MCP Server（JSON-RPC 2.0）")
     args = parser.parse_args()
 
@@ -406,6 +415,20 @@ def main():
         if args.command == "collect":
             result = collect(args.project, args.schematic, args.variant, args.eda_cli,
                              cpl_out=args.cpl_out, pcb_name=args.pcb)
+        elif args.command == "firmware-check":
+            from pcb_doctor.firmware_check import check_firmware
+
+            result = check_firmware(args.build_dir, args.pcb, args.schematic, args.bom, args.image)
+            if args.html_out is not None:
+                from pcb_doctor.firmware_report import render_firmware_report
+                from pcb_doctor.preorder import atomic_write_bytes
+
+                if args.html_out.suffix.lower() not in (".html", ".htm"):
+                    raise EvidenceError("固件核验报告需要 .html 或 .htm 输出路径。")
+                protected = [p for p in (args.pcb, args.schematic, args.bom, args.image) if p is not None]
+                atomic_write_bytes(args.html_out, render_firmware_report(result).encode("utf-8"),
+                                   protected_paths=protected, project_path=args.build_dir, suffix=".html")
+                result["htmlOutput"] = str(args.html_out)
         elif args.command == "check":
             evidence = json.loads(args.evidence.read_text(encoding="utf-8"))
             result = check(evidence, args.connector, args.ground)

@@ -35,6 +35,7 @@ TOOL_NAMES = (
     "pcb_doctor_pack_check",
     "pcb_doctor_pre_order",
     "pcb_doctor_pack_fix_preview",
+    "pcb_doctor_firmware_check",
 )
 
 

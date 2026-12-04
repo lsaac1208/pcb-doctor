@@ -5,7 +5,7 @@
 **PCB Doctor 帮助工程师在发单前回答两个问题：手里这份 BOM 和贴片坐标符合哪个装配版本？按这个版本生产，设计中承诺的功能条件还成立吗？** 它读取嘉立创专业版工程与变体导出，逐项给出位号、引脚和文件差异。CLI 与 MCP 可在本地复跑同一份验收。EDA 扩展提供原理图快速体检。
 
 - **参赛赛道**：工具生态赛道（确定性规则内核 + 隔离副本受控修复 + 一键投板总检 HTML + 零依赖 MCP/Skill + 嘉立创 `.eext` 插件生态）
-- **运行依赖**：仅需 **Python 3.9+**（零第三方依赖、Linux / macOS / Windows 离线即跑，支持 `pip install .` / `python3 -m pcb_doctor`）；实时取证与写后重采需本机安装嘉立创 EDA 专业版桌面客户端（已实测 macOS `4.1.105`）
+- **运行依赖**：仅需 **Python 3.9+**（嘉立创核心命令零第三方依赖、Linux / macOS / Windows 离线即跑，支持 `pip install .` / `python3 -m pcb_doctor`）；实时取证与写后重采需本机安装嘉立创 EDA 专业版桌面客户端（已实测 macOS `4.1.105`）
 - **统一参赛话题**：`#嘉立创EDA AI生态热身赛`（同步保留灵感库完整短语：`#嘉立创EDA CLI API AI硬件开发工具生态热身赛`）
 
 ---
@@ -32,6 +32,12 @@ python3 -B ../../scripts/pcb_doctor.py pre-order basis.json \
 
 研究依据、产品边界与下一阶段的验收问题见[产品研究](docs/product-frontier-research.md)。
 
+## 固件编译成功，这一版板子能接到它吗？
+
+在 Seeed XIAO nRF52840 Sense v1.1 上，把 Zephyr 板载 IMU 示例的 SDA、SCL 挪到排针 D4、D5，固件仍能编译。在这次构建的 58,816 字节 BIN 中，只有两个引脚选择字节改变。
+
+`firmware-check` 从构建配置和最终设备树得到总线、GPIO 与七位地址，再沿 MCU 封装焊盘追到 U3，核对装配、地址绑带和两颗上拉。传入 `--image` 可核对待烧录 BIN、链接 ELF 与引脚表，传入 `--bom` 可检查发单文件中的四个相关位号。`--html-out` 可生成可展开证据的离线报告。首次使用固件检查需安装可选依赖 `python -m pip install '.[firmware]'`。首个硬件适配范围是 Seeed 公开的 KiCad v1.1 工程。[构建、运行和重放反例](examples/xiao-sense/README.md)
+
 ## 与现有官方工具的清晰边界
 
 | 工具 | 定位 | PCB Doctor 的独有工程闭环 |
@@ -51,7 +57,7 @@ cd pcb-doctor
 仓库包含真实导出、真实日志摘录与人工建模三类离线测试数据：**双变体实物验证小板**（[`examples/demo-board/`](examples/demo-board/README.md)，原创 2 层 `40.64 × 25.4 mm` USB-C + 3.3V LDO 双指示灯工程，`SCH DRC / PCB DRC` 均 0 违规，含嘉立创 EDA `4.1.105` **真实导出**的 `.enet` 2.0.0、双变体 BOM、UTF-16LE 贴片坐标与 15 件套 Gerber）及 **USB-C 最小夹具**（`examples/usb-c-cc/`，同样为真机真实导出）；**PCB 焊盘同步案例**（`examples/pcb-sync/`）中的 `.epcb2` 为自真实 4 层工程摘录的合法 PCB 记录，配套 `synced.json` / `drifted.json` 为离线建模快照；**MCU + LDO 电源树**（`examples/power-mcu/`）与**贴片坐标 CPL**（`examples/pack-cpl/`，含嘉立创真实格式 UTF-16LE BOM + TAB）为按官方格式规范构建的离线夹具。无嘉立创 EDA 客户端即可直接运行全套诊断、PCB 同步、生产包门禁、一键 `pre-order` 总检、MCP 服务、`.eext` 扩展打包与自动化测试：
 
 ```sh
-# 1. 运行全部自动化验收测试（11 类确定性规则 + 隔离 .evar/.cpl 修复 + 离线 PCB/CPL/Gerber 门禁 + 模拟 EDA `--cpl-out` + MCP 9 工具与演示客户端 + `.eext` 扩展打包 + 双变体演示板 + HTML 安全）
+# 1. 运行全部自动化验收测试（11 类确定性规则 + 隔离 .evar/.cpl 修复 + 离线 PCB/CPL/Gerber 门禁 + 模拟 EDA `--cpl-out` + MCP 工具与演示客户端 + `.eext` 扩展打包 + 双变体演示板 + HTML 安全）
 python3 -B -m unittest discover -s tests -v
 
 # 2. 案例 1（原创真工程 USB-C CC 装配变体）：正常通过 vs 故障拦截
@@ -105,7 +111,8 @@ python3 scripts/pcb_doctor.py report examples/usb-c-cc/basis.json --diff /tmp/pc
 | `pack-fix` | 默认 `--dry-run` 预览；加 `--approve` 在隔离 `--out` 路径移除 DNP 泄漏/非 BOM 幽灵位号（原样保留 UTF-16LE BOM+TAB）并自动复验 | `0` 通过或有效 dry-run / `1` 复验仍 fail / `2` rejected |
 | `pre-order` | 一键投板总检：合并 `audit` + 可选 `pcb-sync` + `pack-check` + Gerber ZIP 归档完整度（`R-GERBER-PACK`），可加 `--html-out` 输出单页总检 HTML | `0` pass / `1` fail / `2` unknown |
 | `report` | 将 `evidence`、`report/v2`（含 `audit`/`pcb-sync`/`pack-check`/`pre-order`）或 `fix --verify` 闭环结果渲染为离线 HTML（输出含 `reportStatus`） | `0` 渲染成功 / `2` 输入不可读或缺少可渲染报告 |
-| `mcp` | 启动零依赖 stdio MCP Server（JSON-RPC 2.0，兼容 NDJSON 与 `Content-Length` 双帧，暴露 9 个门禁工具：8 个纯只读 + 1 个独占新建 HTML 报告，绝不修改工程文件） | `0` 正常退出 |
+| `firmware-check` | 核对 XIAO Sense v1.1 的 Zephyr 构建与 U3，支持待烧录 BIN、发单 BOM 及离线 HTML | `0` 通过，`1` 不一致，`2` 证据不足 |
+| `mcp` | 启动零依赖 stdio MCP Server（JSON-RPC 2.0，兼容 NDJSON 与 `Content-Length` 双帧，暴露 10 个门禁工具：9 个纯只读 + 1 个独占新建 HTML 报告，绝不修改工程文件） | `0` 正常退出 |
 
 ---
 
@@ -125,7 +132,7 @@ python3 scripts/pcb_doctor.py report examples/usb-c-cc/basis.json --diff /tmp/pc
 }
 ```
 
-MCP 暴露 `pcb_doctor_audit`、`pcb_doctor_plan`、`pcb_doctor_diff`、`pcb_doctor_fix_preview`、`pcb_doctor_pcb_sync`、`pcb_doctor_pack_check`、`pcb_doctor_pre_order`、`pcb_doctor_pack_fix_preview`（固定只读预览不写盘）与 `pcb_doctor_report` 共 **9 个确定性工具**。
+MCP 暴露 `pcb_doctor_audit`、`pcb_doctor_plan`、`pcb_doctor_diff`、`pcb_doctor_fix_preview`、`pcb_doctor_pcb_sync`、`pcb_doctor_pack_check`、`pcb_doctor_pre_order`、`pcb_doctor_pack_fix_preview`（固定只读预览不写盘）、`pcb_doctor_firmware_check` 与 `pcb_doctor_report` 共 **10 个确定性工具**。
 
 也可直接打包并安装嘉立创 EDA 专业版原生扩展包（`.eext`），在编辑器顶部菜单栏一键执行快速体检与快照导出（详见 [easyeda-extension/README.md](easyeda-extension/README.md)）：
 

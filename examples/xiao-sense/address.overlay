@@ -1,0 +1,10 @@
+/* Deliberate test variant: bind the onboard IMU driver to SA0 high. */
+/delete-node/ &lsm6ds3tr_c;
+&i2c0 {
+    candidate_imu: lsm6ds3tr-c@6b {
+        compatible = "st,lsm6dsl";
+        reg = <0x6b>;
+        irq-gpios = <&gpio0 11 GPIO_ACTIVE_HIGH>;
+        status = "okay";
+    };
+};

@@ -13,6 +13,9 @@ authors = [{name = "lsaac1208"}]
 keywords = ["eda", "pcb", "easyeda", "jlceda", "bom"]
 dependencies = []
 
+[project.optional-dependencies]
+firmware = ["devicetree==0.0.2", "pyelftools>=0.32,<0.34"]
+
 [project.urls]
 Homepage = "https://github.com/lsaac1208/pcb-doctor"
 Repository = "https://github.com/lsaac1208/pcb-doctor"

@@ -198,6 +198,18 @@ TOOL_DEFINITIONS = [
         },
         ["evidence_path", "cpl_path", "out_path"],
     ),
+    _tool(
+        "pcb_doctor_firmware_check",
+        "只读核验 XIAO BLE Sense v1.1 板载 IMU 的 Zephyr 构建、PCB 与装配，可核对发单 BOM 和待烧录 BIN。",
+        {
+            "build_dir": _string_prop("Zephyr 构建输出 build/zephyr 目录。"),
+            "pcb_path": _string_prop("原厂 v1.1 或基于同版的 .kicad_pcb。"),
+            "schematic_path": _string_prop("含 U1、U3 的 KiCad 原理图子页。"),
+            "bom_path": _string_prop("可选发单 BOM 文件。"),
+            "image_path": _string_prop("可选待烧录原始 BIN。"),
+        },
+        ["build_dir", "pcb_path", "schematic_path"],
+    ),
 ]
 
 
@@ -454,7 +466,14 @@ def _tool_pack_fix_preview(arguments):
     )
 
 
+def _tool_firmware_check(arguments):
+    from .firmware_check import check_firmware
+
+    return check_firmware(**{key: Path(value).expanduser() for key, value in arguments.items()})
+
+
 _HANDLERS = {
+    "pcb_doctor_firmware_check": _tool_firmware_check,
     "pcb_doctor_audit": _tool_audit,
     "pcb_doctor_plan": _tool_plan,
     "pcb_doctor_diff": _tool_diff,

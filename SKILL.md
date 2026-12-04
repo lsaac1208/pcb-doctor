@@ -3,7 +3,8 @@ name: pcb-doctor
 description: >-
   Use when gating a JLCPCB EasyEDA Pro .eprj3 board before fabrication: first-power-on
   acceptance, USB-C CC pull-downs, power-rail decoupling, assembly-variant .evar diffs,
-  BOM/CPL production-pack checks, offline HTML reports, or the PCB Doctor MCP server.
+  BOM/CPL production-pack checks, offline HTML reports, the PCB Doctor MCP server, or
+  XIAO BLE Sense v1.1 Zephyr IMU firmware/assembly checks.
   在 easyeda-cli-skill 或 easyeda-eprj3-skill 生成或改版嘉立创 EDA 工程之后、投板之前调用：
   首板上电验收、USB-C CC、电源去耦、装配变体 .evar、BOM/CPL 生产包核验、离线 HTML 报告与 MCP Server。
 ---
@@ -21,11 +22,11 @@ description: >-
 - 变体把器件标成不装配，要先看修复计划与 `.evar` 补丁预览
 - 要核对 BOM/CPL 生产包，或留下一份离线 HTML 报告给人工复核
 
-先 `audit`。只有 `status` 为 `pass` 才放行。`fail` 是拦截。`unknown` 是证据不足，同样不得放行。
+嘉立创装配证据先执行 `audit`。针对 XIAO BLE Sense v1.1 的固件与装配任务，安装 `.[firmware]` 并直接调用 `pcb_doctor_firmware_check`。只有 `status` 为 `pass` 才放行。`fail` 是拦截。`unknown` 是证据不足，同样不得放行。
 
 ## CLI
 
-在仓库根目录执行。Python 3.9+，无第三方依赖。
+在仓库根目录执行。嘉立创核心命令使用 Python 3.9+ 标准库。
 
 ```sh
 python3 scripts/pcb_doctor.py audit <evidence.json> --connector J1
@@ -69,7 +70,7 @@ stdio 服务：`python3 -m pcb_doctor.mcp_server`。日志只写 stderr，不要
 }
 ```
 
-`tools/list` 是参数契约的来源。九个工具：
+`tools/list` 是参数契约的来源。
 
 | 工具 | 必填参数 | 结果 |
 | --- | --- | --- |
@@ -81,6 +82,7 @@ stdio 服务：`python3 -m pcb_doctor.mcp_server`。日志只写 stderr，不要
 | `pcb_doctor_pcb_sync` | `evidence_path`、`project_path` | 离线 `.epcb2` PCB 同步结论 |
 | `pcb_doctor_pack_check` | `evidence_path`、`cpl_path` | 贴片坐标生产包结论；有 `project_path` 时附带 PCB 旋转角与图层核验 |
 | `pcb_doctor_pre_order` | `evidence_path` | 一键投板总检（合并 `audit` + 可选 `pcb-sync` + `pack-check` + Gerber 归档完整度） |
+| `pcb_doctor_firmware_check` | `build_dir`、`pcb_path`、`schematic_path` | XIAO BLE Sense v1.1 的 Zephyr IMU 与板级装配核验。收到烧录镜像时附 `image_path`，收到发单 BOM 时附 `bom_path`。[输入与复现](examples/xiao-sense/README.md) |
 | `pcb_doctor_pack_fix_preview` | `evidence_path`、`cpl_path`、`out_path` | 贴片坐标 CPL 清洗预览（固定 `approve=false`，绝不写盘） |
 
 可选字符串：`connector`、`ground`（默认 `GND`）、`schematic`、`diff_path`、`pcb_name`、`project_path`、`cpl_path`、`gerber_path`。审查结论在 `structuredContent.status`。`isError: true` 只表示这次调用没跑成（读文件失败、参数非法以外的运行错误），不是板子 `fail`。
