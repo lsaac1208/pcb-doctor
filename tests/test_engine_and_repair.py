@@ -218,6 +218,24 @@ class RepairTests(unittest.TestCase):
         self.assertTrue(replay["actions"][0]["preconditions"]["uniqueDesignator"])
         self.assertFalse(replay["actions"][0]["preconditions"]["evarOverride"])
 
+        # Simulate Windows os.rename FileExistsError when publishing into an empty existing dir.
+        win_out = self.root / "win-empty-out"
+        win_out.mkdir()
+        real_rename = Path.rename
+        calls = {"count": 0}
+
+        def win_like_rename(src_path, target):
+            calls["count"] += 1
+            if calls["count"] == 1 and Path(target).exists():
+                raise FileExistsError("WinError 183 simulated")
+            return real_rename(src_path, target)
+
+        with patch.object(Path, "rename", win_like_rename):
+            win_result = fix(self.project, self.plan, win_out, approve=True)
+        self.assertEqual(win_result["status"], "pass")
+        self.assertTrue((win_out / SOURCE.name).is_file())
+        self.assertGreaterEqual(calls["count"], 2)
+
     def test_reject_mismatched_preconditions_without_writing(self):
         for mismatch in ("designator", "schematic", "override", "basis evidence"):
             with self.subTest(mismatch=mismatch):

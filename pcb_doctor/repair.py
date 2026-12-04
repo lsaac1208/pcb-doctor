@@ -230,6 +230,25 @@ def patch_preview(actions, refs, active_records):
     return preview, selected
 
 
+def _publish_staged_dir(copy: Path, out: Path) -> None:
+    try:
+        copy.rename(out)
+        return
+    except FileExistsError:
+        # On Windows, os.rename cannot replace an existing empty directory.
+        if not out.is_dir() or out.is_symlink():
+            raise EvidenceError("输出目录已存在且不是空目录")
+        try:
+            out.rmdir()
+        except OSError as error:
+            raise EvidenceError("输出目录已存在且不是空目录") from error
+        try:
+            copy.rename(out)
+        except OSError:
+            out.mkdir(exist_ok=True)
+            raise
+
+
 def fix(project, plan, out, *, schematic=None, approve=False, verify=False,
         eda_cli=None, collector=None):
     result = {"status": "rejected" if approve else "dry-run", "actions": []}
@@ -315,7 +334,7 @@ def fix(project, plan, out, *, schematic=None, approve=False, verify=False,
             result.update(sourceSha256After=source_after["sha256"], sourceUnchanged=source_after == original)
             if source_after != original:
                 raise EvidenceError("修复期间源工程发生变化")
-            copy.rename(out)
+            _publish_staged_dir(copy, out)
         result.update(status=result["report"]["status"] if verify else "pass",
                       outputProject=str(out / project.name), outputSha256=output["sha256"],
                       changedFiles=[relative_evar], verification="eda" if verify else "offline")
