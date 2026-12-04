@@ -1,0 +1,91 @@
+---
+name: pcb-doctor
+description: >-
+  Use when gating a JLCPCB EasyEDA Pro .eprj3 board before fabrication: first-power-on
+  acceptance, USB-C CC pull-downs, power-rail decoupling, assembly-variant .evar diffs,
+  BOM/CPL production-pack checks, offline HTML reports, or the PCB Doctor MCP server.
+  在 easyeda-cli-skill 或 easyeda-eprj3-skill 生成或改版嘉立创 EDA 工程之后、投板之前调用：
+  首板上电验收、USB-C CC、电源去耦、装配变体 .evar、BOM/CPL 生产包核验、离线 HTML 报告与 MCP Server。
+---
+
+# PCB Doctor
+
+确定性验收门禁。规则在本地对「原理图网表 × 装配变体 `.evar` × BOM/CPL」做交叉验算。证据不足时拒绝放行，不把缺证当成通过。
+
+## 何时调用
+
+在 AI Agent 用 `easyeda-cli-skill` 或 `easyeda-eprj3-skill` 生成、改版或导出嘉立创 EDA 工程之后，下单贴片之前调用本 Skill。典型时机：
+
+- 改了 USB-C 受电、CC 下拉、电源去耦或装配变体，需要投板前结论
+- 拿到 `.eprj3` 证据 JSON，要输出 `pass` / `fail` / `unknown` 和 0–100 健康度
+- 变体把器件标成不装配，要先看修复计划与 `.evar` 补丁预览
+- 要核对 BOM/CPL 生产包，或留下一份离线 HTML 报告给人工复核
+
+先 `audit`。只有 `status` 为 `pass` 才放行。`fail` 是拦截。`unknown` 是证据不足，同样不得放行。
+
+## CLI
+
+在仓库根目录执行。Python 3.9+，无第三方依赖。
+
+```sh
+python3 scripts/pcb_doctor.py audit <evidence.json> --connector J1
+python3 scripts/pcb_doctor.py plan <evidence.json> --connector J1
+python3 scripts/pcb_doctor.py diff <before.json> <after.json> --connector J1
+python3 scripts/pcb_doctor.py fix <project.eprj3> --plan <plan.json> --out <empty-dir> --schematic Schematic1 --dry-run
+python3 scripts/pcb_doctor.py fix <project.eprj3> --plan <plan.json> --out <empty-dir> --schematic Schematic1 --approve
+python3 scripts/pcb_doctor.py pcb-sync <evidence.json> <project.eprj3>
+python3 scripts/pcb_doctor.py pack-check <evidence.json> <cpl.csv> [--project <project.eprj3>]
+python3 scripts/pcb_doctor.py report <evidence-or-report.json> --out report.html
+python3 scripts/pcb_doctor.py mcp
+```
+
+`--out` 必须是不存在或空的目录，并且不能放在源工程目录里面或外面套住源工程。`fix` 不加 `--approve` 就是预览，不会改文件。写回 `.evar` 必须由人显式加上 `--approve`。`--verify` 才会在写后重新取证；没加 `--verify` 的 fix 产物不能拿去渲染报告。
+
+退出码：
+
+| 码 | 含义 |
+| --- | --- |
+| `0` | 放行。`audit`/`check` 为 `pass`；前置条件已通过的 `fix --dry-run`；`plan`、`diff`、成功写出的 `report` 也是 `0` |
+| `1` | 拦截。规则检出 `fail`，或 `--verify` 之后问题仍在 |
+| `2` | 证据不足或前置条件不符，拒绝放行。含 `unknown`、`rejected`、预览未通过、以及无法渲染的报告 |
+
+`plan` 和 `diff` 的 `0` 只表示命令跑完，不表示板子健康。看 JSON 里的 `status`、`healthScore` 和 `verifiedClean`。
+
+## MCP Server
+
+stdio 服务：`python3 -m pcb_doctor.mcp_server`。日志只写 stderr，不要并进协议流。请求可以用每行一条 JSON，或 `Content-Length` 帧；响应沿用同一种帧。
+
+把 `cwd` 指到仓库根目录（或任何已能 `import pcb_doctor` 的目录）。下面这一段可用于 Claude Code、Codex、OpenCode、Cursor 和嘉立创 Agent：
+
+```json
+{
+  "mcpServers": {
+    "pcb-doctor": {
+      "command": "python3",
+      "args": ["-m", "pcb_doctor.mcp_server"],
+      "cwd": "/absolute/path/to/pcb-doctor"
+    }
+  }
+}
+```
+
+`tools/list` 是参数契约的来源。七个工具：
+
+| 工具 | 必填参数 | 结果 |
+| --- | --- | --- |
+| `pcb_doctor_audit` | `evidence_path` | `pcb-doctor/report/v2` |
+| `pcb_doctor_plan` | `evidence_path` | `pcb-doctor/repair-plan/v1` |
+| `pcb_doctor_diff` | `before_path`、`after_path` | `pcb-doctor/diff/v1` |
+| `pcb_doctor_fix_preview` | `project_path`、`plan_path`、`out_dir` | 前置条件与 `.evar` 补丁预览，不写盘 |
+| `pcb_doctor_report` | `input_path`、`out_html_path` | 离线单页 HTML |
+| `pcb_doctor_pcb_sync` | `evidence_path`、`project_path` | PCB 同步结论；模块未合入时返回错误 |
+| `pcb_doctor_pack_check` | `evidence_path`、`cpl_path` | 生产包结论；有 `project_path` 时附带 PCB 数据 |
+
+可选字符串：`connector`、`ground`（默认 `GND`）、`schematic`、`diff_path`、`pcb_name`。审查结论在 `structuredContent.status`。`isError: true` 只表示这次调用没跑成（读文件失败、参数非法以外的运行错误、可选模块还没合入），不是板子 `fail`。
+
+## 边界
+
+- 不替代嘉立创 DRC，也不做电气规则或 Gerber 物理检查。
+- 不自动改 PCB 走线、铺铜或封装坐标。修复只可能触及当前变体独占的 `.evar` 不装配记录。
+- MCP 默认不修改任何工程或已有文件。`pcb_doctor_fix_preview` 固定 `approve=false`、`verify=false`；`pcb_doctor_report` 仅独占新建 `.html` / `.htm` 报告文件，若目标路径已存在或非 HTML 扩展名则拒绝写入。写回 `.evar` 工程仅通过 CLI `--approve` 由人确认后执行。
+- 缺 BOM、变体对不上、前置条件不满足时结果是 `unknown` 或 `rejected`（退出码 `2`）。不要补默认值后放行。
