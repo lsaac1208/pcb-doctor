@@ -1,0 +1,111 @@
+{
+  "schema": "pcb-doctor/firmware-manifest/v1",
+  "board": "Prompt Badge 4-Layer (CH32V203C8T6 + 2× HT16K33A + LSM6DS3TR-C)",
+  "firmwareSource": "generic-manifest",
+  "mcu": {
+    "designator": "U1"
+  },
+  "buses": {
+    "i2c1": {
+      "type": "i2c",
+      "mcuPins": {
+        "sda": "PB7",
+        "scl": "PB6"
+      },
+      "pullupOhms": [
+        1000,
+        22000
+      ]
+    },
+    "i2c2": {
+      "type": "i2c",
+      "mcuPins": {
+        "sda": "PB11",
+        "scl": "PB10"
+      }
+    },
+    "spi2": {
+      "type": "spi",
+      "mcuPins": {
+        "sck": "PB13",
+        "miso": "PB14",
+        "mosi": "PB15"
+      }
+    }
+  },
+  "devices": [
+    {
+      "designator": "U2",
+      "part": "HT16K33A-28SOP",
+      "bus": "i2c1",
+      "protocol": "i2c",
+      "pins": {
+        "sda": "SDA",
+        "scl": "SCL"
+      },
+      "address": "0x70",
+      "addressStrap": {
+        "baseAddress": "0x70",
+        "bits": [
+          {
+            "pin": "A0",
+            "bit": 0
+          },
+          {
+            "pin": "A1",
+            "bit": 1
+          },
+          {
+            "pin": "A2",
+            "bit": 2
+          }
+        ]
+      }
+    },
+    {
+      "designator": "U3",
+      "part": "HT16K33A-28SOP",
+      "bus": "i2c2",
+      "protocol": "i2c",
+      "pins": {
+        "sda": "SDA",
+        "scl": "SCL"
+      },
+      "address": "0x70",
+      "addressStrap": {
+        "baseAddress": "0x70",
+        "bits": [
+          {
+            "pin": "A0",
+            "bit": 0
+          },
+          {
+            "pin": "A1",
+            "bit": 1
+          },
+          {
+            "pin": "A2",
+            "bit": 2
+          }
+        ]
+      }
+    },
+    {
+      "designator": "U5",
+      "part": "LSM6DS3TR-C",
+      "bus": "spi2",
+      "protocol": "spi",
+      "pins": {
+        "sck": "13",
+        "miso": "SDO",
+        "mosi": "14",
+        "cs": "CS"
+      },
+      "mcuCsPin": "PB12",
+      "modeStrap": {
+        "pin": "CS",
+        "expect": "mcu-gpio"
+      }
+    }
+  ]
+}

@@ -1,0 +1,1124 @@
+{
+  "schema": "pcb-doctor/easyeda-assembly/v1",
+  "project": "prompt-badge-4layer.eprj3",
+  "schematic": "Schematic1",
+  "variant": {
+    "value": "basis",
+    "text": "Reference assembly"
+  },
+  "bomSource": "Offline reconstruction from official schematic attributes and PCB pad networks",
+  "source": {
+    "repository": "https://github.com/easyeda/using-easyeda-cli-to-design-pcb-with-ai",
+    "commit": "84560a02a06ae3804fc7fb548f816f890463e947",
+    "pcb": "board/rev3-4layer/pcb/PCB1.epcb2",
+    "pcbSha256": "0536f385f9fd4093fc865629a34dd69347afbb7f13863bf1e8d77bb8db64d7e0",
+    "pcbComponentCount": 295,
+    "pcbPadNetCount": 719
+  },
+  "netlist": {
+    "version": "2.0.0",
+    "components": {
+      "gge9": {
+        "props": {
+          "Designator": "U1",
+          "Unique ID": "gge9",
+          "Add into BOM": "yes",
+          "Convert to PCB": "yes",
+          "Manufacturer Part": "CH32V203C8T6",
+          "Supplier Part": "C3001172",
+          "Symbol": "d2f47ec11c3cfb9c",
+          "Device": "1e01e30681d17e5b",
+          "Value": "",
+          "Footprint": "f3115d51c8c57bba",
+          "FootprintName": "LQFP-48(7x7)"
+        },
+        "pinInfoMap": {
+          "1": {
+            "name": "VBAT",
+            "number": "1",
+            "net": "3V3"
+          },
+          "2": {
+            "name": "PC13/TAMPER_RTC",
+            "number": "2",
+            "net": ""
+          },
+          "3": {
+            "name": "PC14/OSC32IN",
+            "number": "3",
+            "net": ""
+          },
+          "4": {
+            "name": "PC15/OSC32OUT",
+            "number": "4",
+            "net": ""
+          },
+          "5": {
+            "name": "OSC_IN/PD0",
+            "number": "5",
+            "net": "OSC_IN"
+          },
+          "6": {
+            "name": "OSC_OUT/PD1",
+            "number": "6",
+            "net": "OSC_OUT"
+          },
+          "7": {
+            "name": "NRST",
+            "number": "7",
+            "net": "NRST"
+          },
+          "8": {
+            "name": "VSSA",
+            "number": "8",
+            "net": "GND"
+          },
+          "9": {
+            "name": "VDDA",
+            "number": "9",
+            "net": "3V3"
+          },
+          "10": {
+            "name": "PA0/WKUP/ADC0",
+            "number": "10",
+            "net": "KEY"
+          },
+          "11": {
+            "name": "PA1/ADC1",
+            "number": "11",
+            "net": ""
+          },
+          "12": {
+            "name": "PA2/ADC2",
+            "number": "12",
+            "net": ""
+          },
+          "13": {
+            "name": "PA3/ADC3",
+            "number": "13",
+            "net": ""
+          },
+          "14": {
+            "name": "PA4/ADC4/DAC0",
+            "number": "14",
+            "net": ""
+          },
+          "15": {
+            "name": "PA5/ADC5/DAC1",
+            "number": "15",
+            "net": ""
+          },
+          "16": {
+            "name": "PA6/ADC6",
+            "number": "16",
+            "net": ""
+          },
+          "17": {
+            "name": "PA7/ADC7",
+            "number": "17",
+            "net": ""
+          },
+          "18": {
+            "name": "PB0/ADC8",
+            "number": "18",
+            "net": "IMU_INT1"
+          },
+          "19": {
+            "name": "PB1/ADC9",
+            "number": "19",
+            "net": ""
+          },
+          "20": {
+            "name": "PB2/BOOT1",
+            "number": "20",
+            "net": "BOOT1"
+          },
+          "21": {
+            "name": "PB10",
+            "number": "21",
+            "net": "SCL2"
+          },
+          "22": {
+            "name": "PB11",
+            "number": "22",
+            "net": "SDA2"
+          },
+          "23": {
+            "name": "VSS_1",
+            "number": "23",
+            "net": "GND"
+          },
+          "24": {
+            "name": "VDD_VIO_1",
+            "number": "24",
+            "net": "3V3"
+          },
+          "25": {
+            "name": "PB12",
+            "number": "25",
+            "net": "IMU_CS"
+          },
+          "26": {
+            "name": "PB13",
+            "number": "26",
+            "net": "IMU_SCK"
+          },
+          "27": {
+            "name": "PB14",
+            "number": "27",
+            "net": "IMU_MISO"
+          },
+          "28": {
+            "name": "PB15",
+            "number": "28",
+            "net": "IMU_MOSI"
+          },
+          "29": {
+            "name": "PA8",
+            "number": "29",
+            "net": "IMU_INT2"
+          },
+          "30": {
+            "name": "PA9",
+            "number": "30",
+            "net": ""
+          },
+          "31": {
+            "name": "PA10",
+            "number": "31",
+            "net": ""
+          },
+          "32": {
+            "name": "PA11/USB1DM",
+            "number": "32",
+            "net": "USB_DM"
+          },
+          "33": {
+            "name": "PA12/USB1DP",
+            "number": "33",
+            "net": "USB_DP"
+          },
+          "34": {
+            "name": "PA13/SWDIO",
+            "number": "34",
+            "net": "SWDIO"
+          },
+          "35": {
+            "name": "VSS_2",
+            "number": "35",
+            "net": "GND"
+          },
+          "36": {
+            "name": "VDD_2",
+            "number": "36",
+            "net": "3V3"
+          },
+          "37": {
+            "name": "PA14/SWCLK",
+            "number": "37",
+            "net": "SWCLK"
+          },
+          "38": {
+            "name": "PA15",
+            "number": "38",
+            "net": ""
+          },
+          "39": {
+            "name": "PB3",
+            "number": "39",
+            "net": ""
+          },
+          "40": {
+            "name": "PB4",
+            "number": "40",
+            "net": ""
+          },
+          "41": {
+            "name": "PB5",
+            "number": "41",
+            "net": ""
+          },
+          "42": {
+            "name": "PB6",
+            "number": "42",
+            "net": "SCL1"
+          },
+          "43": {
+            "name": "PB7",
+            "number": "43",
+            "net": "SDA1"
+          },
+          "44": {
+            "name": "BOOT0",
+            "number": "44",
+            "net": "BOOT0"
+          },
+          "45": {
+            "name": "PB8",
+            "number": "45",
+            "net": ""
+          },
+          "46": {
+            "name": "PB9",
+            "number": "46",
+            "net": ""
+          },
+          "47": {
+            "name": "VSS_3",
+            "number": "47",
+            "net": "GND"
+          },
+          "48": {
+            "name": "VDD_VIO_3",
+            "number": "48",
+            "net": "3V3"
+          }
+        }
+      },
+      "gge30": {
+        "props": {
+          "Designator": "U2",
+          "Unique ID": "gge30",
+          "Add into BOM": "yes",
+          "Convert to PCB": "yes",
+          "Manufacturer Part": "HT16K33A-28SOP",
+          "Supplier Part": "C5444737",
+          "Symbol": "f3c262d553ef730b",
+          "Device": "6c49082cf1c9f6de",
+          "Value": "",
+          "Footprint": "f9333ac22ad61034",
+          "FootprintName": "SOP-28"
+        },
+        "pinInfoMap": {
+          "1": {
+            "name": "VSS",
+            "number": "1",
+            "net": "GND"
+          },
+          "2": {
+            "name": "COM0/AD",
+            "number": "2",
+            "net": "LROW0"
+          },
+          "3": {
+            "name": "COM1/KS0",
+            "number": "3",
+            "net": "LROW1"
+          },
+          "4": {
+            "name": "COM2/KS1",
+            "number": "4",
+            "net": "LROW2"
+          },
+          "5": {
+            "name": "COM3/KS2",
+            "number": "5",
+            "net": "LROW3"
+          },
+          "6": {
+            "name": "COM4",
+            "number": "6",
+            "net": "LROW4"
+          },
+          "7": {
+            "name": "COM5",
+            "number": "7",
+            "net": "LROW5"
+          },
+          "8": {
+            "name": "COM6",
+            "number": "8",
+            "net": "LROW6"
+          },
+          "9": {
+            "name": "COM7",
+            "number": "9",
+            "net": "LROW7"
+          },
+          "10": {
+            "name": "ROW15/K13/INT",
+            "number": "10",
+            "net": "COL15"
+          },
+          "11": {
+            "name": "ROW14/K12",
+            "number": "11",
+            "net": "COL14"
+          },
+          "12": {
+            "name": "ROW13/K11",
+            "number": "12",
+            "net": "COL13"
+          },
+          "13": {
+            "name": "ROW12/K10",
+            "number": "13",
+            "net": "COL12"
+          },
+          "14": {
+            "name": "ROW11/K9",
+            "number": "14",
+            "net": "COL11"
+          },
+          "15": {
+            "name": "ROW10/K8",
+            "number": "15",
+            "net": "COL10"
+          },
+          "16": {
+            "name": "ROW9/K7",
+            "number": "16",
+            "net": "COL9"
+          },
+          "17": {
+            "name": "ROW8/K6",
+            "number": "17",
+            "net": "COL8"
+          },
+          "18": {
+            "name": "ROW7/K5",
+            "number": "18",
+            "net": "COL7"
+          },
+          "19": {
+            "name": "ROW6/K4",
+            "number": "19",
+            "net": "COL6"
+          },
+          "20": {
+            "name": "ROW5/K3",
+            "number": "20",
+            "net": "COL5"
+          },
+          "21": {
+            "name": "ROW4/K2",
+            "number": "21",
+            "net": "COL4"
+          },
+          "22": {
+            "name": "ROW3/K1",
+            "number": "22",
+            "net": "COL3"
+          },
+          "23": {
+            "name": "ROW2/A0",
+            "number": "23",
+            "net": "COL2"
+          },
+          "24": {
+            "name": "ROW1/A1",
+            "number": "24",
+            "net": "COL1"
+          },
+          "25": {
+            "name": "ROW0/A2",
+            "number": "25",
+            "net": "COL0"
+          },
+          "26": {
+            "name": "SCL",
+            "number": "26",
+            "net": "SCL1"
+          },
+          "27": {
+            "name": "SDA",
+            "number": "27",
+            "net": "SDA1"
+          },
+          "28": {
+            "name": "VDD",
+            "number": "28",
+            "net": "5V"
+          }
+        }
+      },
+      "gge161": {
+        "props": {
+          "Designator": "U3",
+          "Unique ID": "gge161",
+          "Add into BOM": "yes",
+          "Convert to PCB": "yes",
+          "Manufacturer Part": "HT16K33A-28SOP",
+          "Supplier Part": "C5444737",
+          "Symbol": "f3c262d553ef730b",
+          "Device": "6c49082cf1c9f6de",
+          "Value": "",
+          "Footprint": "f9333ac22ad61034",
+          "FootprintName": "SOP-28"
+        },
+        "pinInfoMap": {
+          "1": {
+            "name": "VSS",
+            "number": "1",
+            "net": "GND"
+          },
+          "2": {
+            "name": "COM0/AD",
+            "number": "2",
+            "net": "RROW0"
+          },
+          "3": {
+            "name": "COM1/KS0",
+            "number": "3",
+            "net": "RROW1"
+          },
+          "4": {
+            "name": "COM2/KS1",
+            "number": "4",
+            "net": "RROW2"
+          },
+          "5": {
+            "name": "COM3/KS2",
+            "number": "5",
+            "net": "RROW3"
+          },
+          "6": {
+            "name": "COM4",
+            "number": "6",
+            "net": "RROW4"
+          },
+          "7": {
+            "name": "COM5",
+            "number": "7",
+            "net": "RROW5"
+          },
+          "8": {
+            "name": "COM6",
+            "number": "8",
+            "net": "RROW6"
+          },
+          "9": {
+            "name": "COM7",
+            "number": "9",
+            "net": "RROW7"
+          },
+          "10": {
+            "name": "ROW15/K13/INT",
+            "number": "10",
+            "net": "COL31"
+          },
+          "11": {
+            "name": "ROW14/K12",
+            "number": "11",
+            "net": "COL30"
+          },
+          "12": {
+            "name": "ROW13/K11",
+            "number": "12",
+            "net": "COL29"
+          },
+          "13": {
+            "name": "ROW12/K10",
+            "number": "13",
+            "net": "COL28"
+          },
+          "14": {
+            "name": "ROW11/K9",
+            "number": "14",
+            "net": "COL27"
+          },
+          "15": {
+            "name": "ROW10/K8",
+            "number": "15",
+            "net": "COL26"
+          },
+          "16": {
+            "name": "ROW9/K7",
+            "number": "16",
+            "net": "COL25"
+          },
+          "17": {
+            "name": "ROW8/K6",
+            "number": "17",
+            "net": "COL24"
+          },
+          "18": {
+            "name": "ROW7/K5",
+            "number": "18",
+            "net": "COL23"
+          },
+          "19": {
+            "name": "ROW6/K4",
+            "number": "19",
+            "net": "COL22"
+          },
+          "20": {
+            "name": "ROW5/K3",
+            "number": "20",
+            "net": "COL21"
+          },
+          "21": {
+            "name": "ROW4/K2",
+            "number": "21",
+            "net": "COL20"
+          },
+          "22": {
+            "name": "ROW3/K1",
+            "number": "22",
+            "net": "COL19"
+          },
+          "23": {
+            "name": "ROW2/A0",
+            "number": "23",
+            "net": "COL18"
+          },
+          "24": {
+            "name": "ROW1/A1",
+            "number": "24",
+            "net": "COL17"
+          },
+          "25": {
+            "name": "ROW0/A2",
+            "number": "25",
+            "net": "COL16"
+          },
+          "26": {
+            "name": "SCL",
+            "number": "26",
+            "net": "SCL2"
+          },
+          "27": {
+            "name": "SDA",
+            "number": "27",
+            "net": "SDA2"
+          },
+          "28": {
+            "name": "VDD",
+            "number": "28",
+            "net": "5V"
+          }
+        }
+      },
+      "gge292": {
+        "props": {
+          "Designator": "U5",
+          "Unique ID": "gge292",
+          "Add into BOM": "yes",
+          "Convert to PCB": "yes",
+          "Manufacturer Part": "LSM6DS3TR-C",
+          "Supplier Part": "C967633",
+          "Symbol": "04815da7d3851595",
+          "Device": "b6804ec359743172",
+          "Value": "",
+          "Footprint": "95ec05b356bf5c69",
+          "FootprintName": "LGA-14(2.5x3)"
+        },
+        "pinInfoMap": {
+          "1": {
+            "name": "SDO/SA0",
+            "number": "1",
+            "net": "IMU_MISO"
+          },
+          "2": {
+            "name": "SDx",
+            "number": "2",
+            "net": "GND"
+          },
+          "3": {
+            "name": "SCx",
+            "number": "3",
+            "net": "GND"
+          },
+          "4": {
+            "name": "INT1",
+            "number": "4",
+            "net": "IMU_INT1"
+          },
+          "5": {
+            "name": "VDDIO",
+            "number": "5",
+            "net": "3V3"
+          },
+          "6": {
+            "name": "GND",
+            "number": "6",
+            "net": "GND"
+          },
+          "7": {
+            "name": "GND",
+            "number": "7",
+            "net": "GND"
+          },
+          "8": {
+            "name": "VDD",
+            "number": "8",
+            "net": "3V3"
+          },
+          "9": {
+            "name": "INT2",
+            "number": "9",
+            "net": "IMU_INT2"
+          },
+          "10": {
+            "name": "NC",
+            "number": "10",
+            "net": ""
+          },
+          "11": {
+            "name": "NC",
+            "number": "11",
+            "net": ""
+          },
+          "12": {
+            "name": "CS",
+            "number": "12",
+            "net": "IMU_CS"
+          },
+          "13": {
+            "name": "SCL",
+            "number": "13",
+            "net": "IMU_SCK"
+          },
+          "14": {
+            "name": "SDA",
+            "number": "14",
+            "net": "IMU_MOSI"
+          }
+        }
+      },
+      "gge25": {
+        "props": {
+          "Designator": "R3",
+          "Unique ID": "gge25",
+          "Add into BOM": "yes",
+          "Convert to PCB": "yes",
+          "Manufacturer Part": "0402WGF4701TCE",
+          "Supplier Part": "C25900",
+          "Symbol": "59702fd9d848d02c",
+          "Device": "5acae9bfbd72c7e1",
+          "Value": "4.7kΩ",
+          "Footprint": "a2cd2b31b9d65ecb",
+          "FootprintName": "0402"
+        },
+        "pinInfoMap": {
+          "1": {
+            "name": "1",
+            "number": "1",
+            "net": "5V"
+          },
+          "2": {
+            "name": "2",
+            "number": "2",
+            "net": "SDA1"
+          }
+        }
+      },
+      "gge26": {
+        "props": {
+          "Designator": "R4",
+          "Unique ID": "gge26",
+          "Add into BOM": "yes",
+          "Convert to PCB": "yes",
+          "Manufacturer Part": "0402WGF4701TCE",
+          "Supplier Part": "C25900",
+          "Symbol": "59702fd9d848d02c",
+          "Device": "5acae9bfbd72c7e1",
+          "Value": "4.7kΩ",
+          "Footprint": "a2cd2b31b9d65ecb",
+          "FootprintName": "0402"
+        },
+        "pinInfoMap": {
+          "1": {
+            "name": "1",
+            "number": "1",
+            "net": "5V"
+          },
+          "2": {
+            "name": "2",
+            "number": "2",
+            "net": "SCL1"
+          }
+        }
+      },
+      "gge27": {
+        "props": {
+          "Designator": "R5",
+          "Unique ID": "gge27",
+          "Add into BOM": "yes",
+          "Convert to PCB": "yes",
+          "Manufacturer Part": "0402WGF4701TCE",
+          "Supplier Part": "C25900",
+          "Symbol": "59702fd9d848d02c",
+          "Device": "5acae9bfbd72c7e1",
+          "Value": "4.7kΩ",
+          "Footprint": "a2cd2b31b9d65ecb",
+          "FootprintName": "0402"
+        },
+        "pinInfoMap": {
+          "1": {
+            "name": "1",
+            "number": "1",
+            "net": "5V"
+          },
+          "2": {
+            "name": "2",
+            "number": "2",
+            "net": "SCL2"
+          }
+        }
+      },
+      "gge28": {
+        "props": {
+          "Designator": "R6",
+          "Unique ID": "gge28",
+          "Add into BOM": "yes",
+          "Convert to PCB": "yes",
+          "Manufacturer Part": "0402WGF4701TCE",
+          "Supplier Part": "C25900",
+          "Symbol": "59702fd9d848d02c",
+          "Device": "5acae9bfbd72c7e1",
+          "Value": "4.7kΩ",
+          "Footprint": "a2cd2b31b9d65ecb",
+          "FootprintName": "0402"
+        },
+        "pinInfoMap": {
+          "1": {
+            "name": "1",
+            "number": "1",
+            "net": "5V"
+          },
+          "2": {
+            "name": "2",
+            "number": "2",
+            "net": "SDA2"
+          }
+        }
+      },
+      "gge33": {"props": {"Designator": "LED1", "Unique ID": "gge33", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW0"}, "2": {"name": "A", "number": "2", "net": "COL0"}}},
+      "gge34": {"props": {"Designator": "LED2", "Unique ID": "gge34", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW0"}, "2": {"name": "A", "number": "2", "net": "COL1"}}},
+      "gge35": {"props": {"Designator": "LED3", "Unique ID": "gge35", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW0"}, "2": {"name": "A", "number": "2", "net": "COL2"}}},
+      "gge36": {"props": {"Designator": "LED4", "Unique ID": "gge36", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW0"}, "2": {"name": "A", "number": "2", "net": "COL3"}}},
+      "gge37": {"props": {"Designator": "LED5", "Unique ID": "gge37", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW0"}, "2": {"name": "A", "number": "2", "net": "COL4"}}},
+      "gge38": {"props": {"Designator": "LED6", "Unique ID": "gge38", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW0"}, "2": {"name": "A", "number": "2", "net": "COL5"}}},
+      "gge39": {"props": {"Designator": "LED7", "Unique ID": "gge39", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW0"}, "2": {"name": "A", "number": "2", "net": "COL6"}}},
+      "gge40": {"props": {"Designator": "LED8", "Unique ID": "gge40", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW0"}, "2": {"name": "A", "number": "2", "net": "COL7"}}},
+      "gge41": {"props": {"Designator": "LED9", "Unique ID": "gge41", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW0"}, "2": {"name": "A", "number": "2", "net": "COL8"}}},
+      "gge42": {"props": {"Designator": "LED10", "Unique ID": "gge42", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW0"}, "2": {"name": "A", "number": "2", "net": "COL9"}}},
+      "gge43": {"props": {"Designator": "LED11", "Unique ID": "gge43", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW0"}, "2": {"name": "A", "number": "2", "net": "COL10"}}},
+      "gge44": {"props": {"Designator": "LED12", "Unique ID": "gge44", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW0"}, "2": {"name": "A", "number": "2", "net": "COL11"}}},
+      "gge45": {"props": {"Designator": "LED13", "Unique ID": "gge45", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW0"}, "2": {"name": "A", "number": "2", "net": "COL12"}}},
+      "gge46": {"props": {"Designator": "LED14", "Unique ID": "gge46", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW0"}, "2": {"name": "A", "number": "2", "net": "COL13"}}},
+      "gge47": {"props": {"Designator": "LED15", "Unique ID": "gge47", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW0"}, "2": {"name": "A", "number": "2", "net": "COL14"}}},
+      "gge48": {"props": {"Designator": "LED16", "Unique ID": "gge48", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW0"}, "2": {"name": "A", "number": "2", "net": "COL15"}}},
+      "gge164": {"props": {"Designator": "LED17", "Unique ID": "gge164", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW0"}, "2": {"name": "A", "number": "2", "net": "COL16"}}},
+      "gge165": {"props": {"Designator": "LED18", "Unique ID": "gge165", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW0"}, "2": {"name": "A", "number": "2", "net": "COL17"}}},
+      "gge166": {"props": {"Designator": "LED19", "Unique ID": "gge166", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW0"}, "2": {"name": "A", "number": "2", "net": "COL18"}}},
+      "gge167": {"props": {"Designator": "LED20", "Unique ID": "gge167", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW0"}, "2": {"name": "A", "number": "2", "net": "COL19"}}},
+      "gge168": {"props": {"Designator": "LED21", "Unique ID": "gge168", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW0"}, "2": {"name": "A", "number": "2", "net": "COL20"}}},
+      "gge169": {"props": {"Designator": "LED22", "Unique ID": "gge169", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW0"}, "2": {"name": "A", "number": "2", "net": "COL21"}}},
+      "gge170": {"props": {"Designator": "LED23", "Unique ID": "gge170", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW0"}, "2": {"name": "A", "number": "2", "net": "COL22"}}},
+      "gge171": {"props": {"Designator": "LED24", "Unique ID": "gge171", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW0"}, "2": {"name": "A", "number": "2", "net": "COL23"}}},
+      "gge172": {"props": {"Designator": "LED25", "Unique ID": "gge172", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW0"}, "2": {"name": "A", "number": "2", "net": "COL24"}}},
+      "gge173": {"props": {"Designator": "LED26", "Unique ID": "gge173", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW0"}, "2": {"name": "A", "number": "2", "net": "COL25"}}},
+      "gge174": {"props": {"Designator": "LED27", "Unique ID": "gge174", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW0"}, "2": {"name": "A", "number": "2", "net": "COL26"}}},
+      "gge175": {"props": {"Designator": "LED28", "Unique ID": "gge175", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW0"}, "2": {"name": "A", "number": "2", "net": "COL27"}}},
+      "gge176": {"props": {"Designator": "LED29", "Unique ID": "gge176", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW0"}, "2": {"name": "A", "number": "2", "net": "COL28"}}},
+      "gge177": {"props": {"Designator": "LED30", "Unique ID": "gge177", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW0"}, "2": {"name": "A", "number": "2", "net": "COL29"}}},
+      "gge178": {"props": {"Designator": "LED31", "Unique ID": "gge178", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW0"}, "2": {"name": "A", "number": "2", "net": "COL30"}}},
+      "gge179": {"props": {"Designator": "LED32", "Unique ID": "gge179", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW0"}, "2": {"name": "A", "number": "2", "net": "COL31"}}},
+      "gge49": {"props": {"Designator": "LED33", "Unique ID": "gge49", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW1"}, "2": {"name": "A", "number": "2", "net": "COL0"}}},
+      "gge50": {"props": {"Designator": "LED34", "Unique ID": "gge50", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW1"}, "2": {"name": "A", "number": "2", "net": "COL1"}}},
+      "gge51": {"props": {"Designator": "LED35", "Unique ID": "gge51", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW1"}, "2": {"name": "A", "number": "2", "net": "COL2"}}},
+      "gge52": {"props": {"Designator": "LED36", "Unique ID": "gge52", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW1"}, "2": {"name": "A", "number": "2", "net": "COL3"}}},
+      "gge53": {"props": {"Designator": "LED37", "Unique ID": "gge53", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW1"}, "2": {"name": "A", "number": "2", "net": "COL4"}}},
+      "gge54": {"props": {"Designator": "LED38", "Unique ID": "gge54", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW1"}, "2": {"name": "A", "number": "2", "net": "COL5"}}},
+      "gge55": {"props": {"Designator": "LED39", "Unique ID": "gge55", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW1"}, "2": {"name": "A", "number": "2", "net": "COL6"}}},
+      "gge56": {"props": {"Designator": "LED40", "Unique ID": "gge56", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW1"}, "2": {"name": "A", "number": "2", "net": "COL7"}}},
+      "gge57": {"props": {"Designator": "LED41", "Unique ID": "gge57", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW1"}, "2": {"name": "A", "number": "2", "net": "COL8"}}},
+      "gge58": {"props": {"Designator": "LED42", "Unique ID": "gge58", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW1"}, "2": {"name": "A", "number": "2", "net": "COL9"}}},
+      "gge59": {"props": {"Designator": "LED43", "Unique ID": "gge59", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW1"}, "2": {"name": "A", "number": "2", "net": "COL10"}}},
+      "gge60": {"props": {"Designator": "LED44", "Unique ID": "gge60", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW1"}, "2": {"name": "A", "number": "2", "net": "COL11"}}},
+      "gge61": {"props": {"Designator": "LED45", "Unique ID": "gge61", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW1"}, "2": {"name": "A", "number": "2", "net": "COL12"}}},
+      "gge62": {"props": {"Designator": "LED46", "Unique ID": "gge62", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW1"}, "2": {"name": "A", "number": "2", "net": "COL13"}}},
+      "gge63": {"props": {"Designator": "LED47", "Unique ID": "gge63", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW1"}, "2": {"name": "A", "number": "2", "net": "COL14"}}},
+      "gge64": {"props": {"Designator": "LED48", "Unique ID": "gge64", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW1"}, "2": {"name": "A", "number": "2", "net": "COL15"}}},
+      "gge180": {"props": {"Designator": "LED49", "Unique ID": "gge180", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW1"}, "2": {"name": "A", "number": "2", "net": "COL16"}}},
+      "gge181": {"props": {"Designator": "LED50", "Unique ID": "gge181", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW1"}, "2": {"name": "A", "number": "2", "net": "COL17"}}},
+      "gge182": {"props": {"Designator": "LED51", "Unique ID": "gge182", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW1"}, "2": {"name": "A", "number": "2", "net": "COL18"}}},
+      "gge183": {"props": {"Designator": "LED52", "Unique ID": "gge183", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW1"}, "2": {"name": "A", "number": "2", "net": "COL19"}}},
+      "gge184": {"props": {"Designator": "LED53", "Unique ID": "gge184", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW1"}, "2": {"name": "A", "number": "2", "net": "COL20"}}},
+      "gge185": {"props": {"Designator": "LED54", "Unique ID": "gge185", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW1"}, "2": {"name": "A", "number": "2", "net": "COL21"}}},
+      "gge186": {"props": {"Designator": "LED55", "Unique ID": "gge186", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW1"}, "2": {"name": "A", "number": "2", "net": "COL22"}}},
+      "gge187": {"props": {"Designator": "LED56", "Unique ID": "gge187", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW1"}, "2": {"name": "A", "number": "2", "net": "COL23"}}},
+      "gge188": {"props": {"Designator": "LED57", "Unique ID": "gge188", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW1"}, "2": {"name": "A", "number": "2", "net": "COL24"}}},
+      "gge189": {"props": {"Designator": "LED58", "Unique ID": "gge189", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW1"}, "2": {"name": "A", "number": "2", "net": "COL25"}}},
+      "gge190": {"props": {"Designator": "LED59", "Unique ID": "gge190", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW1"}, "2": {"name": "A", "number": "2", "net": "COL26"}}},
+      "gge191": {"props": {"Designator": "LED60", "Unique ID": "gge191", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW1"}, "2": {"name": "A", "number": "2", "net": "COL27"}}},
+      "gge192": {"props": {"Designator": "LED61", "Unique ID": "gge192", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW1"}, "2": {"name": "A", "number": "2", "net": "COL28"}}},
+      "gge193": {"props": {"Designator": "LED62", "Unique ID": "gge193", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW1"}, "2": {"name": "A", "number": "2", "net": "COL29"}}},
+      "gge194": {"props": {"Designator": "LED63", "Unique ID": "gge194", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW1"}, "2": {"name": "A", "number": "2", "net": "COL30"}}},
+      "gge195": {"props": {"Designator": "LED64", "Unique ID": "gge195", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW1"}, "2": {"name": "A", "number": "2", "net": "COL31"}}},
+      "gge65": {"props": {"Designator": "LED65", "Unique ID": "gge65", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW2"}, "2": {"name": "A", "number": "2", "net": "COL0"}}},
+      "gge66": {"props": {"Designator": "LED66", "Unique ID": "gge66", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW2"}, "2": {"name": "A", "number": "2", "net": "COL1"}}},
+      "gge67": {"props": {"Designator": "LED67", "Unique ID": "gge67", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW2"}, "2": {"name": "A", "number": "2", "net": "COL2"}}},
+      "gge68": {"props": {"Designator": "LED68", "Unique ID": "gge68", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW2"}, "2": {"name": "A", "number": "2", "net": "COL3"}}},
+      "gge69": {"props": {"Designator": "LED69", "Unique ID": "gge69", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW2"}, "2": {"name": "A", "number": "2", "net": "COL4"}}},
+      "gge70": {"props": {"Designator": "LED70", "Unique ID": "gge70", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW2"}, "2": {"name": "A", "number": "2", "net": "COL5"}}},
+      "gge71": {"props": {"Designator": "LED71", "Unique ID": "gge71", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW2"}, "2": {"name": "A", "number": "2", "net": "COL6"}}},
+      "gge72": {"props": {"Designator": "LED72", "Unique ID": "gge72", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW2"}, "2": {"name": "A", "number": "2", "net": "COL7"}}},
+      "gge73": {"props": {"Designator": "LED73", "Unique ID": "gge73", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW2"}, "2": {"name": "A", "number": "2", "net": "COL8"}}},
+      "gge74": {"props": {"Designator": "LED74", "Unique ID": "gge74", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW2"}, "2": {"name": "A", "number": "2", "net": "COL9"}}},
+      "gge75": {"props": {"Designator": "LED75", "Unique ID": "gge75", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW2"}, "2": {"name": "A", "number": "2", "net": "COL10"}}},
+      "gge76": {"props": {"Designator": "LED76", "Unique ID": "gge76", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW2"}, "2": {"name": "A", "number": "2", "net": "COL11"}}},
+      "gge77": {"props": {"Designator": "LED77", "Unique ID": "gge77", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW2"}, "2": {"name": "A", "number": "2", "net": "COL12"}}},
+      "gge78": {"props": {"Designator": "LED78", "Unique ID": "gge78", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW2"}, "2": {"name": "A", "number": "2", "net": "COL13"}}},
+      "gge79": {"props": {"Designator": "LED79", "Unique ID": "gge79", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW2"}, "2": {"name": "A", "number": "2", "net": "COL14"}}},
+      "gge80": {"props": {"Designator": "LED80", "Unique ID": "gge80", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW2"}, "2": {"name": "A", "number": "2", "net": "COL15"}}},
+      "gge196": {"props": {"Designator": "LED81", "Unique ID": "gge196", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW2"}, "2": {"name": "A", "number": "2", "net": "COL16"}}},
+      "gge197": {"props": {"Designator": "LED82", "Unique ID": "gge197", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW2"}, "2": {"name": "A", "number": "2", "net": "COL17"}}},
+      "gge198": {"props": {"Designator": "LED83", "Unique ID": "gge198", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW2"}, "2": {"name": "A", "number": "2", "net": "COL18"}}},
+      "gge199": {"props": {"Designator": "LED84", "Unique ID": "gge199", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW2"}, "2": {"name": "A", "number": "2", "net": "COL19"}}},
+      "gge200": {"props": {"Designator": "LED85", "Unique ID": "gge200", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW2"}, "2": {"name": "A", "number": "2", "net": "COL20"}}},
+      "gge201": {"props": {"Designator": "LED86", "Unique ID": "gge201", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW2"}, "2": {"name": "A", "number": "2", "net": "COL21"}}},
+      "gge202": {"props": {"Designator": "LED87", "Unique ID": "gge202", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW2"}, "2": {"name": "A", "number": "2", "net": "COL22"}}},
+      "gge203": {"props": {"Designator": "LED88", "Unique ID": "gge203", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW2"}, "2": {"name": "A", "number": "2", "net": "COL23"}}},
+      "gge204": {"props": {"Designator": "LED89", "Unique ID": "gge204", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW2"}, "2": {"name": "A", "number": "2", "net": "COL24"}}},
+      "gge205": {"props": {"Designator": "LED90", "Unique ID": "gge205", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW2"}, "2": {"name": "A", "number": "2", "net": "COL25"}}},
+      "gge206": {"props": {"Designator": "LED91", "Unique ID": "gge206", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW2"}, "2": {"name": "A", "number": "2", "net": "COL26"}}},
+      "gge207": {"props": {"Designator": "LED92", "Unique ID": "gge207", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW2"}, "2": {"name": "A", "number": "2", "net": "COL27"}}},
+      "gge208": {"props": {"Designator": "LED93", "Unique ID": "gge208", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW2"}, "2": {"name": "A", "number": "2", "net": "COL28"}}},
+      "gge209": {"props": {"Designator": "LED94", "Unique ID": "gge209", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW2"}, "2": {"name": "A", "number": "2", "net": "COL29"}}},
+      "gge210": {"props": {"Designator": "LED95", "Unique ID": "gge210", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW2"}, "2": {"name": "A", "number": "2", "net": "COL30"}}},
+      "gge211": {"props": {"Designator": "LED96", "Unique ID": "gge211", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW2"}, "2": {"name": "A", "number": "2", "net": "COL31"}}},
+      "gge81": {"props": {"Designator": "LED97", "Unique ID": "gge81", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW3"}, "2": {"name": "A", "number": "2", "net": "COL0"}}},
+      "gge82": {"props": {"Designator": "LED98", "Unique ID": "gge82", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW3"}, "2": {"name": "A", "number": "2", "net": "COL1"}}},
+      "gge83": {"props": {"Designator": "LED99", "Unique ID": "gge83", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW3"}, "2": {"name": "A", "number": "2", "net": "COL2"}}},
+      "gge84": {"props": {"Designator": "LED100", "Unique ID": "gge84", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW3"}, "2": {"name": "A", "number": "2", "net": "COL3"}}},
+      "gge85": {"props": {"Designator": "LED101", "Unique ID": "gge85", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW3"}, "2": {"name": "A", "number": "2", "net": "COL4"}}},
+      "gge86": {"props": {"Designator": "LED102", "Unique ID": "gge86", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW3"}, "2": {"name": "A", "number": "2", "net": "COL5"}}},
+      "gge87": {"props": {"Designator": "LED103", "Unique ID": "gge87", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW3"}, "2": {"name": "A", "number": "2", "net": "COL6"}}},
+      "gge88": {"props": {"Designator": "LED104", "Unique ID": "gge88", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW3"}, "2": {"name": "A", "number": "2", "net": "COL7"}}},
+      "gge89": {"props": {"Designator": "LED105", "Unique ID": "gge89", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW3"}, "2": {"name": "A", "number": "2", "net": "COL8"}}},
+      "gge90": {"props": {"Designator": "LED106", "Unique ID": "gge90", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW3"}, "2": {"name": "A", "number": "2", "net": "COL9"}}},
+      "gge91": {"props": {"Designator": "LED107", "Unique ID": "gge91", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW3"}, "2": {"name": "A", "number": "2", "net": "COL10"}}},
+      "gge92": {"props": {"Designator": "LED108", "Unique ID": "gge92", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW3"}, "2": {"name": "A", "number": "2", "net": "COL11"}}},
+      "gge93": {"props": {"Designator": "LED109", "Unique ID": "gge93", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW3"}, "2": {"name": "A", "number": "2", "net": "COL12"}}},
+      "gge94": {"props": {"Designator": "LED110", "Unique ID": "gge94", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW3"}, "2": {"name": "A", "number": "2", "net": "COL13"}}},
+      "gge95": {"props": {"Designator": "LED111", "Unique ID": "gge95", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW3"}, "2": {"name": "A", "number": "2", "net": "COL14"}}},
+      "gge96": {"props": {"Designator": "LED112", "Unique ID": "gge96", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW3"}, "2": {"name": "A", "number": "2", "net": "COL15"}}},
+      "gge212": {"props": {"Designator": "LED113", "Unique ID": "gge212", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW3"}, "2": {"name": "A", "number": "2", "net": "COL16"}}},
+      "gge213": {"props": {"Designator": "LED114", "Unique ID": "gge213", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW3"}, "2": {"name": "A", "number": "2", "net": "COL17"}}},
+      "gge214": {"props": {"Designator": "LED115", "Unique ID": "gge214", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW3"}, "2": {"name": "A", "number": "2", "net": "COL18"}}},
+      "gge215": {"props": {"Designator": "LED116", "Unique ID": "gge215", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW3"}, "2": {"name": "A", "number": "2", "net": "COL19"}}},
+      "gge216": {"props": {"Designator": "LED117", "Unique ID": "gge216", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW3"}, "2": {"name": "A", "number": "2", "net": "COL20"}}},
+      "gge217": {"props": {"Designator": "LED118", "Unique ID": "gge217", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW3"}, "2": {"name": "A", "number": "2", "net": "COL21"}}},
+      "gge218": {"props": {"Designator": "LED119", "Unique ID": "gge218", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW3"}, "2": {"name": "A", "number": "2", "net": "COL22"}}},
+      "gge219": {"props": {"Designator": "LED120", "Unique ID": "gge219", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW3"}, "2": {"name": "A", "number": "2", "net": "COL23"}}},
+      "gge220": {"props": {"Designator": "LED121", "Unique ID": "gge220", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW3"}, "2": {"name": "A", "number": "2", "net": "COL24"}}},
+      "gge221": {"props": {"Designator": "LED122", "Unique ID": "gge221", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW3"}, "2": {"name": "A", "number": "2", "net": "COL25"}}},
+      "gge222": {"props": {"Designator": "LED123", "Unique ID": "gge222", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW3"}, "2": {"name": "A", "number": "2", "net": "COL26"}}},
+      "gge223": {"props": {"Designator": "LED124", "Unique ID": "gge223", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW3"}, "2": {"name": "A", "number": "2", "net": "COL27"}}},
+      "gge224": {"props": {"Designator": "LED125", "Unique ID": "gge224", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW3"}, "2": {"name": "A", "number": "2", "net": "COL28"}}},
+      "gge225": {"props": {"Designator": "LED126", "Unique ID": "gge225", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW3"}, "2": {"name": "A", "number": "2", "net": "COL29"}}},
+      "gge226": {"props": {"Designator": "LED127", "Unique ID": "gge226", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW3"}, "2": {"name": "A", "number": "2", "net": "COL30"}}},
+      "gge227": {"props": {"Designator": "LED128", "Unique ID": "gge227", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW3"}, "2": {"name": "A", "number": "2", "net": "COL31"}}},
+      "gge97": {"props": {"Designator": "LED129", "Unique ID": "gge97", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW4"}, "2": {"name": "A", "number": "2", "net": "COL0"}}},
+      "gge98": {"props": {"Designator": "LED130", "Unique ID": "gge98", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW4"}, "2": {"name": "A", "number": "2", "net": "COL1"}}},
+      "gge99": {"props": {"Designator": "LED131", "Unique ID": "gge99", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW4"}, "2": {"name": "A", "number": "2", "net": "COL2"}}},
+      "gge100": {"props": {"Designator": "LED132", "Unique ID": "gge100", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW4"}, "2": {"name": "A", "number": "2", "net": "COL3"}}},
+      "gge101": {"props": {"Designator": "LED133", "Unique ID": "gge101", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW4"}, "2": {"name": "A", "number": "2", "net": "COL4"}}},
+      "gge102": {"props": {"Designator": "LED134", "Unique ID": "gge102", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW4"}, "2": {"name": "A", "number": "2", "net": "COL5"}}},
+      "gge103": {"props": {"Designator": "LED135", "Unique ID": "gge103", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW4"}, "2": {"name": "A", "number": "2", "net": "COL6"}}},
+      "gge104": {"props": {"Designator": "LED136", "Unique ID": "gge104", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW4"}, "2": {"name": "A", "number": "2", "net": "COL7"}}},
+      "gge105": {"props": {"Designator": "LED137", "Unique ID": "gge105", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW4"}, "2": {"name": "A", "number": "2", "net": "COL8"}}},
+      "gge106": {"props": {"Designator": "LED138", "Unique ID": "gge106", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW4"}, "2": {"name": "A", "number": "2", "net": "COL9"}}},
+      "gge107": {"props": {"Designator": "LED139", "Unique ID": "gge107", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW4"}, "2": {"name": "A", "number": "2", "net": "COL10"}}},
+      "gge108": {"props": {"Designator": "LED140", "Unique ID": "gge108", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW4"}, "2": {"name": "A", "number": "2", "net": "COL11"}}},
+      "gge109": {"props": {"Designator": "LED141", "Unique ID": "gge109", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW4"}, "2": {"name": "A", "number": "2", "net": "COL12"}}},
+      "gge110": {"props": {"Designator": "LED142", "Unique ID": "gge110", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW4"}, "2": {"name": "A", "number": "2", "net": "COL13"}}},
+      "gge111": {"props": {"Designator": "LED143", "Unique ID": "gge111", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW4"}, "2": {"name": "A", "number": "2", "net": "COL14"}}},
+      "gge112": {"props": {"Designator": "LED144", "Unique ID": "gge112", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW4"}, "2": {"name": "A", "number": "2", "net": "COL15"}}},
+      "gge228": {"props": {"Designator": "LED145", "Unique ID": "gge228", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW4"}, "2": {"name": "A", "number": "2", "net": "COL16"}}},
+      "gge229": {"props": {"Designator": "LED146", "Unique ID": "gge229", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW4"}, "2": {"name": "A", "number": "2", "net": "COL17"}}},
+      "gge230": {"props": {"Designator": "LED147", "Unique ID": "gge230", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW4"}, "2": {"name": "A", "number": "2", "net": "COL18"}}},
+      "gge231": {"props": {"Designator": "LED148", "Unique ID": "gge231", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW4"}, "2": {"name": "A", "number": "2", "net": "COL19"}}},
+      "gge232": {"props": {"Designator": "LED149", "Unique ID": "gge232", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW4"}, "2": {"name": "A", "number": "2", "net": "COL20"}}},
+      "gge233": {"props": {"Designator": "LED150", "Unique ID": "gge233", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW4"}, "2": {"name": "A", "number": "2", "net": "COL21"}}},
+      "gge234": {"props": {"Designator": "LED151", "Unique ID": "gge234", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW4"}, "2": {"name": "A", "number": "2", "net": "COL22"}}},
+      "gge235": {"props": {"Designator": "LED152", "Unique ID": "gge235", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW4"}, "2": {"name": "A", "number": "2", "net": "COL23"}}},
+      "gge236": {"props": {"Designator": "LED153", "Unique ID": "gge236", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW4"}, "2": {"name": "A", "number": "2", "net": "COL24"}}},
+      "gge237": {"props": {"Designator": "LED154", "Unique ID": "gge237", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW4"}, "2": {"name": "A", "number": "2", "net": "COL25"}}},
+      "gge238": {"props": {"Designator": "LED155", "Unique ID": "gge238", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW4"}, "2": {"name": "A", "number": "2", "net": "COL26"}}},
+      "gge239": {"props": {"Designator": "LED156", "Unique ID": "gge239", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW4"}, "2": {"name": "A", "number": "2", "net": "COL27"}}},
+      "gge240": {"props": {"Designator": "LED157", "Unique ID": "gge240", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW4"}, "2": {"name": "A", "number": "2", "net": "COL28"}}},
+      "gge241": {"props": {"Designator": "LED158", "Unique ID": "gge241", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW4"}, "2": {"name": "A", "number": "2", "net": "COL29"}}},
+      "gge242": {"props": {"Designator": "LED159", "Unique ID": "gge242", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW4"}, "2": {"name": "A", "number": "2", "net": "COL30"}}},
+      "gge243": {"props": {"Designator": "LED160", "Unique ID": "gge243", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW4"}, "2": {"name": "A", "number": "2", "net": "COL31"}}},
+      "gge113": {"props": {"Designator": "LED161", "Unique ID": "gge113", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW5"}, "2": {"name": "A", "number": "2", "net": "COL0"}}},
+      "gge114": {"props": {"Designator": "LED162", "Unique ID": "gge114", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW5"}, "2": {"name": "A", "number": "2", "net": "COL1"}}},
+      "gge115": {"props": {"Designator": "LED163", "Unique ID": "gge115", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW5"}, "2": {"name": "A", "number": "2", "net": "COL2"}}},
+      "gge116": {"props": {"Designator": "LED164", "Unique ID": "gge116", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW5"}, "2": {"name": "A", "number": "2", "net": "COL3"}}},
+      "gge117": {"props": {"Designator": "LED165", "Unique ID": "gge117", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW5"}, "2": {"name": "A", "number": "2", "net": "COL4"}}},
+      "gge118": {"props": {"Designator": "LED166", "Unique ID": "gge118", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW5"}, "2": {"name": "A", "number": "2", "net": "COL5"}}},
+      "gge119": {"props": {"Designator": "LED167", "Unique ID": "gge119", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW5"}, "2": {"name": "A", "number": "2", "net": "COL6"}}},
+      "gge120": {"props": {"Designator": "LED168", "Unique ID": "gge120", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW5"}, "2": {"name": "A", "number": "2", "net": "COL7"}}},
+      "gge121": {"props": {"Designator": "LED169", "Unique ID": "gge121", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW5"}, "2": {"name": "A", "number": "2", "net": "COL8"}}},
+      "gge122": {"props": {"Designator": "LED170", "Unique ID": "gge122", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW5"}, "2": {"name": "A", "number": "2", "net": "COL9"}}},
+      "gge123": {"props": {"Designator": "LED171", "Unique ID": "gge123", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW5"}, "2": {"name": "A", "number": "2", "net": "COL10"}}},
+      "gge124": {"props": {"Designator": "LED172", "Unique ID": "gge124", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW5"}, "2": {"name": "A", "number": "2", "net": "COL11"}}},
+      "gge125": {"props": {"Designator": "LED173", "Unique ID": "gge125", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW5"}, "2": {"name": "A", "number": "2", "net": "COL12"}}},
+      "gge126": {"props": {"Designator": "LED174", "Unique ID": "gge126", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW5"}, "2": {"name": "A", "number": "2", "net": "COL13"}}},
+      "gge127": {"props": {"Designator": "LED175", "Unique ID": "gge127", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW5"}, "2": {"name": "A", "number": "2", "net": "COL14"}}},
+      "gge128": {"props": {"Designator": "LED176", "Unique ID": "gge128", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW5"}, "2": {"name": "A", "number": "2", "net": "COL15"}}},
+      "gge244": {"props": {"Designator": "LED177", "Unique ID": "gge244", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW5"}, "2": {"name": "A", "number": "2", "net": "COL16"}}},
+      "gge245": {"props": {"Designator": "LED178", "Unique ID": "gge245", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW5"}, "2": {"name": "A", "number": "2", "net": "COL17"}}},
+      "gge246": {"props": {"Designator": "LED179", "Unique ID": "gge246", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW5"}, "2": {"name": "A", "number": "2", "net": "COL18"}}},
+      "gge247": {"props": {"Designator": "LED180", "Unique ID": "gge247", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW5"}, "2": {"name": "A", "number": "2", "net": "COL19"}}},
+      "gge248": {"props": {"Designator": "LED181", "Unique ID": "gge248", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW5"}, "2": {"name": "A", "number": "2", "net": "COL20"}}},
+      "gge249": {"props": {"Designator": "LED182", "Unique ID": "gge249", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW5"}, "2": {"name": "A", "number": "2", "net": "COL21"}}},
+      "gge250": {"props": {"Designator": "LED183", "Unique ID": "gge250", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW5"}, "2": {"name": "A", "number": "2", "net": "COL22"}}},
+      "gge251": {"props": {"Designator": "LED184", "Unique ID": "gge251", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW5"}, "2": {"name": "A", "number": "2", "net": "COL23"}}},
+      "gge252": {"props": {"Designator": "LED185", "Unique ID": "gge252", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW5"}, "2": {"name": "A", "number": "2", "net": "COL24"}}},
+      "gge253": {"props": {"Designator": "LED186", "Unique ID": "gge253", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW5"}, "2": {"name": "A", "number": "2", "net": "COL25"}}},
+      "gge254": {"props": {"Designator": "LED187", "Unique ID": "gge254", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW5"}, "2": {"name": "A", "number": "2", "net": "COL26"}}},
+      "gge255": {"props": {"Designator": "LED188", "Unique ID": "gge255", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW5"}, "2": {"name": "A", "number": "2", "net": "COL27"}}},
+      "gge256": {"props": {"Designator": "LED189", "Unique ID": "gge256", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW5"}, "2": {"name": "A", "number": "2", "net": "COL28"}}},
+      "gge257": {"props": {"Designator": "LED190", "Unique ID": "gge257", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW5"}, "2": {"name": "A", "number": "2", "net": "COL29"}}},
+      "gge258": {"props": {"Designator": "LED191", "Unique ID": "gge258", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW5"}, "2": {"name": "A", "number": "2", "net": "COL30"}}},
+      "gge259": {"props": {"Designator": "LED192", "Unique ID": "gge259", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW5"}, "2": {"name": "A", "number": "2", "net": "COL31"}}},
+      "gge129": {"props": {"Designator": "LED193", "Unique ID": "gge129", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW6"}, "2": {"name": "A", "number": "2", "net": "COL0"}}},
+      "gge130": {"props": {"Designator": "LED194", "Unique ID": "gge130", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW6"}, "2": {"name": "A", "number": "2", "net": "COL1"}}},
+      "gge131": {"props": {"Designator": "LED195", "Unique ID": "gge131", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW6"}, "2": {"name": "A", "number": "2", "net": "COL2"}}},
+      "gge132": {"props": {"Designator": "LED196", "Unique ID": "gge132", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW6"}, "2": {"name": "A", "number": "2", "net": "COL3"}}},
+      "gge133": {"props": {"Designator": "LED197", "Unique ID": "gge133", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW6"}, "2": {"name": "A", "number": "2", "net": "COL4"}}},
+      "gge134": {"props": {"Designator": "LED198", "Unique ID": "gge134", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW6"}, "2": {"name": "A", "number": "2", "net": "COL5"}}},
+      "gge135": {"props": {"Designator": "LED199", "Unique ID": "gge135", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW6"}, "2": {"name": "A", "number": "2", "net": "COL6"}}},
+      "gge136": {"props": {"Designator": "LED200", "Unique ID": "gge136", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW6"}, "2": {"name": "A", "number": "2", "net": "COL7"}}},
+      "gge137": {"props": {"Designator": "LED201", "Unique ID": "gge137", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW6"}, "2": {"name": "A", "number": "2", "net": "COL8"}}},
+      "gge138": {"props": {"Designator": "LED202", "Unique ID": "gge138", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW6"}, "2": {"name": "A", "number": "2", "net": "COL9"}}},
+      "gge139": {"props": {"Designator": "LED203", "Unique ID": "gge139", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW6"}, "2": {"name": "A", "number": "2", "net": "COL10"}}},
+      "gge140": {"props": {"Designator": "LED204", "Unique ID": "gge140", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW6"}, "2": {"name": "A", "number": "2", "net": "COL11"}}},
+      "gge141": {"props": {"Designator": "LED205", "Unique ID": "gge141", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW6"}, "2": {"name": "A", "number": "2", "net": "COL12"}}},
+      "gge142": {"props": {"Designator": "LED206", "Unique ID": "gge142", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW6"}, "2": {"name": "A", "number": "2", "net": "COL13"}}},
+      "gge143": {"props": {"Designator": "LED207", "Unique ID": "gge143", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW6"}, "2": {"name": "A", "number": "2", "net": "COL14"}}},
+      "gge144": {"props": {"Designator": "LED208", "Unique ID": "gge144", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW6"}, "2": {"name": "A", "number": "2", "net": "COL15"}}},
+      "gge260": {"props": {"Designator": "LED209", "Unique ID": "gge260", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW6"}, "2": {"name": "A", "number": "2", "net": "COL16"}}},
+      "gge261": {"props": {"Designator": "LED210", "Unique ID": "gge261", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW6"}, "2": {"name": "A", "number": "2", "net": "COL17"}}},
+      "gge262": {"props": {"Designator": "LED211", "Unique ID": "gge262", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW6"}, "2": {"name": "A", "number": "2", "net": "COL18"}}},
+      "gge263": {"props": {"Designator": "LED212", "Unique ID": "gge263", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW6"}, "2": {"name": "A", "number": "2", "net": "COL19"}}},
+      "gge264": {"props": {"Designator": "LED213", "Unique ID": "gge264", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW6"}, "2": {"name": "A", "number": "2", "net": "COL20"}}},
+      "gge265": {"props": {"Designator": "LED214", "Unique ID": "gge265", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW6"}, "2": {"name": "A", "number": "2", "net": "COL21"}}},
+      "gge266": {"props": {"Designator": "LED215", "Unique ID": "gge266", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW6"}, "2": {"name": "A", "number": "2", "net": "COL22"}}},
+      "gge267": {"props": {"Designator": "LED216", "Unique ID": "gge267", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW6"}, "2": {"name": "A", "number": "2", "net": "COL23"}}},
+      "gge268": {"props": {"Designator": "LED217", "Unique ID": "gge268", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW6"}, "2": {"name": "A", "number": "2", "net": "COL24"}}},
+      "gge269": {"props": {"Designator": "LED218", "Unique ID": "gge269", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW6"}, "2": {"name": "A", "number": "2", "net": "COL25"}}},
+      "gge270": {"props": {"Designator": "LED219", "Unique ID": "gge270", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW6"}, "2": {"name": "A", "number": "2", "net": "COL26"}}},
+      "gge271": {"props": {"Designator": "LED220", "Unique ID": "gge271", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW6"}, "2": {"name": "A", "number": "2", "net": "COL27"}}},
+      "gge272": {"props": {"Designator": "LED221", "Unique ID": "gge272", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW6"}, "2": {"name": "A", "number": "2", "net": "COL28"}}},
+      "gge273": {"props": {"Designator": "LED222", "Unique ID": "gge273", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW6"}, "2": {"name": "A", "number": "2", "net": "COL29"}}},
+      "gge274": {"props": {"Designator": "LED223", "Unique ID": "gge274", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW6"}, "2": {"name": "A", "number": "2", "net": "COL30"}}},
+      "gge275": {"props": {"Designator": "LED224", "Unique ID": "gge275", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW6"}, "2": {"name": "A", "number": "2", "net": "COL31"}}},
+      "gge145": {"props": {"Designator": "LED225", "Unique ID": "gge145", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW7"}, "2": {"name": "A", "number": "2", "net": "COL0"}}},
+      "gge146": {"props": {"Designator": "LED226", "Unique ID": "gge146", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW7"}, "2": {"name": "A", "number": "2", "net": "COL1"}}},
+      "gge147": {"props": {"Designator": "LED227", "Unique ID": "gge147", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW7"}, "2": {"name": "A", "number": "2", "net": "COL2"}}},
+      "gge148": {"props": {"Designator": "LED228", "Unique ID": "gge148", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW7"}, "2": {"name": "A", "number": "2", "net": "COL3"}}},
+      "gge149": {"props": {"Designator": "LED229", "Unique ID": "gge149", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW7"}, "2": {"name": "A", "number": "2", "net": "COL4"}}},
+      "gge150": {"props": {"Designator": "LED230", "Unique ID": "gge150", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW7"}, "2": {"name": "A", "number": "2", "net": "COL5"}}},
+      "gge151": {"props": {"Designator": "LED231", "Unique ID": "gge151", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW7"}, "2": {"name": "A", "number": "2", "net": "COL6"}}},
+      "gge152": {"props": {"Designator": "LED232", "Unique ID": "gge152", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW7"}, "2": {"name": "A", "number": "2", "net": "COL7"}}},
+      "gge153": {"props": {"Designator": "LED233", "Unique ID": "gge153", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW7"}, "2": {"name": "A", "number": "2", "net": "COL8"}}},
+      "gge154": {"props": {"Designator": "LED234", "Unique ID": "gge154", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW7"}, "2": {"name": "A", "number": "2", "net": "COL9"}}},
+      "gge155": {"props": {"Designator": "LED235", "Unique ID": "gge155", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW7"}, "2": {"name": "A", "number": "2", "net": "COL10"}}},
+      "gge156": {"props": {"Designator": "LED236", "Unique ID": "gge156", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW7"}, "2": {"name": "A", "number": "2", "net": "COL11"}}},
+      "gge157": {"props": {"Designator": "LED237", "Unique ID": "gge157", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW7"}, "2": {"name": "A", "number": "2", "net": "COL12"}}},
+      "gge158": {"props": {"Designator": "LED238", "Unique ID": "gge158", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW7"}, "2": {"name": "A", "number": "2", "net": "COL13"}}},
+      "gge159": {"props": {"Designator": "LED239", "Unique ID": "gge159", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW7"}, "2": {"name": "A", "number": "2", "net": "COL14"}}},
+      "gge160": {"props": {"Designator": "LED240", "Unique ID": "gge160", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "LROW7"}, "2": {"name": "A", "number": "2", "net": "COL15"}}},
+      "gge276": {"props": {"Designator": "LED241", "Unique ID": "gge276", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW7"}, "2": {"name": "A", "number": "2", "net": "COL16"}}},
+      "gge277": {"props": {"Designator": "LED242", "Unique ID": "gge277", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW7"}, "2": {"name": "A", "number": "2", "net": "COL17"}}},
+      "gge278": {"props": {"Designator": "LED243", "Unique ID": "gge278", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW7"}, "2": {"name": "A", "number": "2", "net": "COL18"}}},
+      "gge279": {"props": {"Designator": "LED244", "Unique ID": "gge279", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW7"}, "2": {"name": "A", "number": "2", "net": "COL19"}}},
+      "gge280": {"props": {"Designator": "LED245", "Unique ID": "gge280", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW7"}, "2": {"name": "A", "number": "2", "net": "COL20"}}},
+      "gge281": {"props": {"Designator": "LED246", "Unique ID": "gge281", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW7"}, "2": {"name": "A", "number": "2", "net": "COL21"}}},
+      "gge282": {"props": {"Designator": "LED247", "Unique ID": "gge282", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW7"}, "2": {"name": "A", "number": "2", "net": "COL22"}}},
+      "gge283": {"props": {"Designator": "LED248", "Unique ID": "gge283", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW7"}, "2": {"name": "A", "number": "2", "net": "COL23"}}},
+      "gge284": {"props": {"Designator": "LED249", "Unique ID": "gge284", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW7"}, "2": {"name": "A", "number": "2", "net": "COL24"}}},
+      "gge285": {"props": {"Designator": "LED250", "Unique ID": "gge285", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW7"}, "2": {"name": "A", "number": "2", "net": "COL25"}}},
+      "gge286": {"props": {"Designator": "LED251", "Unique ID": "gge286", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW7"}, "2": {"name": "A", "number": "2", "net": "COL26"}}},
+      "gge287": {"props": {"Designator": "LED252", "Unique ID": "gge287", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW7"}, "2": {"name": "A", "number": "2", "net": "COL27"}}},
+      "gge288": {"props": {"Designator": "LED253", "Unique ID": "gge288", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW7"}, "2": {"name": "A", "number": "2", "net": "COL28"}}},
+      "gge289": {"props": {"Designator": "LED254", "Unique ID": "gge289", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW7"}, "2": {"name": "A", "number": "2", "net": "COL29"}}},
+      "gge290": {"props": {"Designator": "LED255", "Unique ID": "gge290", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW7"}, "2": {"name": "A", "number": "2", "net": "COL30"}}},
+      "gge291": {"props": {"Designator": "LED256", "Unique ID": "gge291", "Add into BOM": "yes", "Convert to PCB": "yes", "Manufacturer Part": "NCD0402R1", "Supplier Part": "C130719", "Symbol": "574715cb1e287f5e", "Device": "b1076ef8f6660957", "Value": "", "Footprint": "bcc844c57db8242d", "FootprintName": "0402"}, "pinInfoMap": {"1": {"name": "K", "number": "1", "net": "RROW7"}, "2": {"name": "A", "number": "2", "net": "COL31"}}}
+    }
+  },
+  "basisBom": "Designator,Quantity,Value,Footprint,Manufacturer Part,Supplier Part\nU1,1,,LQFP-48(7x7),CH32V203C8T6,C3001172\n\"U2,U3\",2,,SOP-28,HT16K33A-28SOP,C5444737\nU5,1,,LGA-14(2.5x3),LSM6DS3TR-C,C967633\n\"R3,R4,R5,R6\",4,4.7kΩ,0402,0402WGF4701TCE,C25900\n\"LED1,LED2,LED3,LED4,LED5,LED6,LED7,LED8,LED9,LED10,LED11,LED12,LED13,LED14,LED15,LED16,LED17,LED18,LED19,LED20,LED21,LED22,LED23,LED24,LED25,LED26,LED27,LED28,LED29,LED30,LED31,LED32,LED33,LED34,LED35,LED36,LED37,LED38,LED39,LED40,LED41,LED42,LED43,LED44,LED45,LED46,LED47,LED48,LED49,LED50,LED51,LED52,LED53,LED54,LED55,LED56,LED57,LED58,LED59,LED60,LED61,LED62,LED63,LED64,LED65,LED66,LED67,LED68,LED69,LED70,LED71,LED72,LED73,LED74,LED75,LED76,LED77,LED78,LED79,LED80,LED81,LED82,LED83,LED84,LED85,LED86,LED87,LED88,LED89,LED90,LED91,LED92,LED93,LED94,LED95,LED96,LED97,LED98,LED99,LED100,LED101,LED102,LED103,LED104,LED105,LED106,LED107,LED108,LED109,LED110,LED111,LED112,LED113,LED114,LED115,LED116,LED117,LED118,LED119,LED120,LED121,LED122,LED123,LED124,LED125,LED126,LED127,LED128,LED129,LED130,LED131,LED132,LED133,LED134,LED135,LED136,LED137,LED138,LED139,LED140,LED141,LED142,LED143,LED144,LED145,LED146,LED147,LED148,LED149,LED150,LED151,LED152,LED153,LED154,LED155,LED156,LED157,LED158,LED159,LED160,LED161,LED162,LED163,LED164,LED165,LED166,LED167,LED168,LED169,LED170,LED171,LED172,LED173,LED174,LED175,LED176,LED177,LED178,LED179,LED180,LED181,LED182,LED183,LED184,LED185,LED186,LED187,LED188,LED189,LED190,LED191,LED192,LED193,LED194,LED195,LED196,LED197,LED198,LED199,LED200,LED201,LED202,LED203,LED204,LED205,LED206,LED207,LED208,LED209,LED210,LED211,LED212,LED213,LED214,LED215,LED216,LED217,LED218,LED219,LED220,LED221,LED222,LED223,LED224,LED225,LED226,LED227,LED228,LED229,LED230,LED231,LED232,LED233,LED234,LED235,LED236,LED237,LED238,LED239,LED240,LED241,LED242,LED243,LED244,LED245,LED246,LED247,LED248,LED249,LED250,LED251,LED252,LED253,LED254,LED255,LED256\",256,,0402,NCD0402R1,C130719\n",
+  "effectiveBom": "Designator,Quantity,Value,Footprint,Manufacturer Part,Supplier Part\nU1,1,,LQFP-48(7x7),CH32V203C8T6,C3001172\n\"U2,U3\",2,,SOP-28,HT16K33A-28SOP,C5444737\nU5,1,,LGA-14(2.5x3),LSM6DS3TR-C,C967633\n\"R3,R4,R5,R6\",4,4.7kΩ,0402,0402WGF4701TCE,C25900\n\"LED1,LED2,LED3,LED4,LED5,LED6,LED7,LED8,LED9,LED10,LED11,LED12,LED13,LED14,LED15,LED16,LED17,LED18,LED19,LED20,LED21,LED22,LED23,LED24,LED25,LED26,LED27,LED28,LED29,LED30,LED31,LED32,LED33,LED34,LED35,LED36,LED37,LED38,LED39,LED40,LED41,LED42,LED43,LED44,LED45,LED46,LED47,LED48,LED49,LED50,LED51,LED52,LED53,LED54,LED55,LED56,LED57,LED58,LED59,LED60,LED61,LED62,LED63,LED64,LED65,LED66,LED67,LED68,LED69,LED70,LED71,LED72,LED73,LED74,LED75,LED76,LED77,LED78,LED79,LED80,LED81,LED82,LED83,LED84,LED85,LED86,LED87,LED88,LED89,LED90,LED91,LED92,LED93,LED94,LED95,LED96,LED97,LED98,LED99,LED100,LED101,LED102,LED103,LED104,LED105,LED106,LED107,LED108,LED109,LED110,LED111,LED112,LED113,LED114,LED115,LED116,LED117,LED118,LED119,LED120,LED121,LED122,LED123,LED124,LED125,LED126,LED127,LED128,LED129,LED130,LED131,LED132,LED133,LED134,LED135,LED136,LED137,LED138,LED139,LED140,LED141,LED142,LED143,LED144,LED145,LED146,LED147,LED148,LED149,LED150,LED151,LED152,LED153,LED154,LED155,LED156,LED157,LED158,LED159,LED160,LED161,LED162,LED163,LED164,LED165,LED166,LED167,LED168,LED169,LED170,LED171,LED172,LED173,LED174,LED175,LED176,LED177,LED178,LED179,LED180,LED181,LED182,LED183,LED184,LED185,LED186,LED187,LED188,LED189,LED190,LED191,LED192,LED193,LED194,LED195,LED196,LED197,LED198,LED199,LED200,LED201,LED202,LED203,LED204,LED205,LED206,LED207,LED208,LED209,LED210,LED211,LED212,LED213,LED214,LED215,LED216,LED217,LED218,LED219,LED220,LED221,LED222,LED223,LED224,LED225,LED226,LED227,LED228,LED229,LED230,LED231,LED232,LED233,LED234,LED235,LED236,LED237,LED238,LED239,LED240,LED241,LED242,LED243,LED244,LED245,LED246,LED247,LED248,LED249,LED250,LED251,LED252,LED253,LED254,LED255,LED256\",256,,0402,NCD0402R1,C130719\n",
+  "omittedRefs": [],
+  "i2cLedMatrix": {
+    "U2": {
+      "source": "Holtek HT16K33A Rev. 1.00, p. 25, 16×8 LED matrix with RA0–RA2 open",
+      "loadPart": "NCD0402R1",
+      "defaultLowPins": [
+        "23",
+        "24",
+        "25"
+      ],
+      "anodePins": [
+        "10",
+        "11",
+        "12",
+        "13",
+        "14",
+        "15",
+        "16",
+        "17",
+        "18",
+        "19",
+        "20",
+        "21",
+        "22",
+        "23",
+        "24",
+        "25"
+      ],
+      "cathodePins": [
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9"
+      ]
+    },
+    "U3": {
+      "source": "Holtek HT16K33A Rev. 1.00, p. 25, 16×8 LED matrix with RA0–RA2 open",
+      "loadPart": "NCD0402R1",
+      "defaultLowPins": [
+        "23",
+        "24",
+        "25"
+      ],
+      "anodePins": [
+        "10",
+        "11",
+        "12",
+        "13",
+        "14",
+        "15",
+        "16",
+        "17",
+        "18",
+        "19",
+        "20",
+        "21",
+        "22",
+        "23",
+        "24",
+        "25"
+      ],
+      "cathodePins": [
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9"
+      ]
+    }
+  }
+}
