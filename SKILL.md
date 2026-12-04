@@ -69,23 +69,25 @@ stdio 服务：`python3 -m pcb_doctor.mcp_server`。日志只写 stderr，不要
 }
 ```
 
-`tools/list` 是参数契约的来源。七个工具：
+`tools/list` 是参数契约的来源。九个工具：
 
 | 工具 | 必填参数 | 结果 |
 | --- | --- | --- |
-| `pcb_doctor_audit` | `evidence_path` | `pcb-doctor/report/v2` |
+| `pcb_doctor_audit` | `evidence_path` | `pcb-doctor/report/v2`（8 类原理图/变体/高频硬件规则） |
 | `pcb_doctor_plan` | `evidence_path` | `pcb-doctor/repair-plan/v1` |
 | `pcb_doctor_diff` | `before_path`、`after_path` | `pcb-doctor/diff/v1` |
 | `pcb_doctor_fix_preview` | `project_path`、`plan_path`、`out_dir` | 前置条件与 `.evar` 补丁预览，不写盘 |
-| `pcb_doctor_report` | `input_path`、`out_html_path` | 离线单页 HTML |
-| `pcb_doctor_pcb_sync` | `evidence_path`、`project_path` | PCB 同步结论；模块未合入时返回错误 |
-| `pcb_doctor_pack_check` | `evidence_path`、`cpl_path` | 生产包结论；有 `project_path` 时附带 PCB 数据 |
+| `pcb_doctor_report` | `input_path`、`out_html_path` | 离线单页 HTML（独占新建，拒绝覆盖） |
+| `pcb_doctor_pcb_sync` | `evidence_path`、`project_path` | 离线 `.epcb2` PCB 同步结论 |
+| `pcb_doctor_pack_check` | `evidence_path`、`cpl_path` | 贴片坐标生产包结论；有 `project_path` 时附带 PCB 旋转角与图层核验 |
+| `pcb_doctor_pre_order` | `evidence_path` | 一键投板总检（合并 `audit` + 可选 `pcb-sync` + `pack-check` + Gerber 归档完整度） |
+| `pcb_doctor_pack_fix_preview` | `evidence_path`、`cpl_path`、`out_path` | 贴片坐标 CPL 清洗预览（固定 `approve=false`，绝不写盘） |
 
-可选字符串：`connector`、`ground`（默认 `GND`）、`schematic`、`diff_path`、`pcb_name`。审查结论在 `structuredContent.status`。`isError: true` 只表示这次调用没跑成（读文件失败、参数非法以外的运行错误、可选模块还没合入），不是板子 `fail`。
+可选字符串：`connector`、`ground`（默认 `GND`）、`schematic`、`diff_path`、`pcb_name`、`project_path`、`cpl_path`、`gerber_path`。审查结论在 `structuredContent.status`。`isError: true` 只表示这次调用没跑成（读文件失败、参数非法以外的运行错误），不是板子 `fail`。
 
 ## 边界
 
-- 不替代嘉立创 DRC，也不做电气规则或 Gerber 物理检查。
-- 不自动改 PCB 走线、铺铜或封装坐标。修复只可能触及当前变体独占的 `.evar` 不装配记录。
-- MCP 默认不修改任何工程或已有文件。`pcb_doctor_fix_preview` 固定 `approve=false`、`verify=false`；`pcb_doctor_report` 仅独占新建 `.html` / `.htm` 报告文件，若目标路径已存在或非 HTML 扩展名则拒绝写入。写回 `.evar` 工程仅通过 CLI `--approve` 由人确认后执行。
+- 不替代嘉立创 DRC，也不做 Gerber 物理间距/阻抗场求解（`R-GERBER-PACK` 仅核验必需制造层、Excellon 钻孔与 RS-274X 文件完整性及归档安全）。
+- 不自动改 PCB 走线、铺铜或封装坐标。CLI 写盘仅限用户显式 `--approve` 后的隔离 `.evar` 变体恢复或隔离 `pack-fix` 清洗副本，源工程与源 CPL 保持 SHA-256 零变动。
+- MCP 默认不修改任何工程或已有文件。`pcb_doctor_fix_preview` 与 `pcb_doctor_pack_fix_preview` 固定只读预览不写盘；`pcb_doctor_report` 仅独占新建 `.html` / `.htm` 报告文件。
 - 缺 BOM、变体对不上、前置条件不满足时结果是 `unknown` 或 `rejected`（退出码 `2`）。不要补默认值后放行。

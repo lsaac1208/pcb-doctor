@@ -369,6 +369,26 @@ def main():
     pack.add_argument("--project", type=Path, help="可选 .eprj3 工程路径，用于核对旋转角与顶底层")
     pack.add_argument("--pcb", help="可选 PCB 名称（与 --project 配合使用）")
 
+    pack_fix = commands.add_parser("pack-fix", help="隔离清洗贴片坐标 CPL 中的 DNP 泄漏与非 BOM 幽灵位号")
+    pack_fix.add_argument("evidence", type=Path)
+    pack_fix.add_argument("cpl", type=Path)
+    pack_fix.add_argument("--out", type=Path, required=True, help="隔离输出清洗后的 CPL 路径")
+    pack_fix.add_argument("--project", type=Path, help="可选 .eprj3 工程路径，用于复验与禁止越界写回")
+    pack_fix.add_argument("--pcb", help="可选 PCB 名称（与 --project 配合使用）")
+    pack_approval = pack_fix.add_mutually_exclusive_group()
+    pack_approval.add_argument("--approve", action="store_true")
+    pack_approval.add_argument("--dry-run", action="store_true")
+
+    preorder = commands.add_parser("pre-order", help="一键投板总检：原理图 × 变体 × PCB 同步 × 贴片坐标 × Gerber 归档")
+    preorder.add_argument("evidence", type=Path)
+    preorder.add_argument("--project", type=Path, help="可选 .eprj3 工程路径（启用 PCB 同步与 CPL 角度/图层校验）")
+    preorder.add_argument("--cpl", type=Path, help="可选贴片坐标 CPL 路径")
+    preorder.add_argument("--gerber", type=Path, help="可选 Gerber ZIP 归档路径")
+    preorder.add_argument("--connector")
+    preorder.add_argument("--ground", default="GND")
+    preorder.add_argument("--pcb", help="可选 PCB 名称")
+    preorder.add_argument("--html-out", type=Path, help="可选：同步输出离线单页 HTML 总检仪表盘")
+
     commands.add_parser("mcp", help="启动零依赖 stdio MCP Server（JSON-RPC 2.0）")
     args = parser.parse_args()
 
@@ -406,6 +426,48 @@ def main():
 
                 pcb_data = inspect_project_pcb(args.project, pcb_name=args.pcb)
             result = check_production_pack(read_json(args.evidence), args.cpl, pcb_data=pcb_data)
+        elif args.command == "pack-fix":
+            from pcb_doctor.preorder import clean_cpl
+
+            result = clean_cpl(
+                read_json(args.evidence),
+                args.cpl,
+                args.out,
+                approve=args.approve,
+                project_path=args.project,
+                pcb_name=args.pcb,
+                protected_paths=(args.evidence,),
+            )
+        elif args.command == "pre-order":
+            from pcb_doctor.preorder import atomic_write_bytes, run_preorder, validate_output_path
+
+            protected = [p for p in (args.evidence, args.cpl, args.gerber, args.project) if p is not None]
+            if args.html_out is not None:
+                _, guard = validate_output_path(
+                    args.html_out, protected_paths=protected, project_path=args.project,
+                )
+                if guard:
+                    raise EvidenceError(f"--html-out 路径不安全：{guard}")
+            result = run_preorder(
+                read_json(args.evidence),
+                project_path=args.project,
+                cpl_path=args.cpl,
+                gerber_path=args.gerber,
+                connector=args.connector,
+                ground=args.ground,
+                pcb_name=args.pcb,
+            )
+            if args.html_out is not None:
+                from pcb_doctor.report_html import render_html_report
+
+                atomic_write_bytes(
+                    args.html_out,
+                    render_html_report(result).encode("utf-8"),
+                    protected_paths=protected,
+                    project_path=args.project,
+                    suffix=".html",
+                )
+                result["htmlOutput"] = str(args.html_out)
         else:
             from pcb_doctor.rules import REPORT_SCHEMA, audit
 
@@ -417,6 +479,8 @@ def main():
                     if error.name != "pcb_doctor.report_html":
                         raise
                     raise EvidenceError("当前版本未安装 HTML 报告渲染模块") from error
+                from pcb_doctor.preorder import atomic_write_bytes
+
                 if isinstance(data, dict) and "verification" in data and "report" not in data:
                     raise EvidenceError("该 fix 结果未开启 --verify，缺少可渲染的审查报告")
                 if isinstance(data, dict) and isinstance(data.get("report"), dict) and data["report"].get("schema") == REPORT_SCHEMA:
@@ -426,15 +490,20 @@ def main():
                     report = data if isinstance(data, dict) and data.get("schema") == REPORT_SCHEMA else audit(
                         data, args.connector, args.ground)
                     difference = read_json(args.diff) if args.diff else None
-                args.out.parent.mkdir(parents=True, exist_ok=True)
-                args.out.write_text(render_html_report(report, diff_data=difference), encoding="utf-8")
+                protected = [p for p in (args.evidence, args.diff) if p is not None]
+                atomic_write_bytes(
+                    args.out,
+                    render_html_report(report, diff_data=difference).encode("utf-8"),
+                    protected_paths=protected,
+                    suffix=".html",
+                )
                 result = {"status": "pass", "reportStatus": report["status"], "output": str(args.out)}
             else:
                 report = audit(data, args.connector, args.ground)
                 result = report["repairPlan"] if args.command == "plan" else report
-    except (EvidenceError, OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError, AttributeError, IndexError) as error:
+    except (EvidenceError, OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError, AttributeError, IndexError, RuntimeError) as error:
         status = "unknown"
-        if args.command == "fix":
+        if args.command in ("fix", "pack-fix"):
             status = "rejected" if args.approve else "dry-run"
         result = {"status": status, "message": str(error)}
     payload = json.dumps(result, ensure_ascii=False, indent=2) + "\n"
@@ -444,7 +513,7 @@ def main():
     else:
         sys.stdout.write(payload)
         sys.stdout.flush()
-    if args.command == "fix" and result.get("status") == "dry-run" and result.get("preconditionsPassed") is not True:
+    if args.command in ("fix", "pack-fix") and result.get("status") == "dry-run" and result.get("preconditionsPassed") is not True:
         return 2
     return {"pass": 0, "fail": 1, "unknown": 2, "rejected": 2}.get(result.get("status"), 0)
 

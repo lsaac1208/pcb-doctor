@@ -18,6 +18,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.dont_write_bytecode = True
+
 from . import EvidenceError
 from .diff import compare
 from .repair import fix
@@ -26,7 +28,7 @@ from .rules import REPORT_SCHEMA, audit
 
 PROTOCOL_VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18")
 DEFAULT_PROTOCOL = PROTOCOL_VERSIONS[0]
-SERVER_INFO = {"name": "pcb-doctor", "version": "0.3.0"}
+SERVER_INFO = {"name": "pcb-doctor", "version": "0.5.0"}
 MAX_MESSAGE_BYTES = 32 * 1024 * 1024
 
 PARSE_ERROR = -32700
@@ -162,6 +164,34 @@ TOOL_DEFINITIONS = [
             "pcb_name": _string_prop("PCB 文档名称。仅在提供 project_path 时传给 inspect_project_pcb。"),
         },
         ["evidence_path", "cpl_path"],
+    ),
+    _tool(
+        "pcb_doctor_pre_order",
+        "一键投板总检：合并原理图/变体多规则审查、可选 .epcb2 同步、可选贴片坐标 CPL 与可选 Gerber ZIP 归档完整度，"
+        "返回统一 pcb-doctor/report/v2 报告（含 stages 分项）。",
+        {
+            "evidence_path": _string_prop("pcb-doctor/easyeda-assembly/v1 证据 JSON 路径。"),
+            "project_path": _string_prop("可选 .eprj3 工程路径。"),
+            "cpl_path": _string_prop("可选贴片坐标 CPL 文件路径。"),
+            "gerber_path": _string_prop("可选 Gerber ZIP 归档路径。"),
+            "connector": _string_prop("USB-C 受电接口位号。省略时按符号自动识别。"),
+            "ground": _string_prop("地网络名称。", default="GND"),
+            "pcb_name": _string_prop("可选 PCB 文档名称。"),
+        },
+        ["evidence_path"],
+    ),
+    _tool(
+        "pcb_doctor_pack_fix_preview",
+        "以 approve=false 只读预览贴片坐标 CPL 清洗计划（移除 DNP 泄漏与非 BOM 幽灵位号）。"
+        "绝不修改源 CPL 或写入磁盘；真正写出清洗后副本须由人工执行 CLI `pack-fix --approve`。",
+        {
+            "evidence_path": _string_prop("pcb-doctor/easyeda-assembly/v1 证据 JSON 路径。"),
+            "cpl_path": _string_prop("源贴片坐标 CPL 文件路径。"),
+            "out_path": _string_prop("拟输出的隔离 CPL 路径（仅用于路径安全校验，预览模式不写盘）。"),
+            "project_path": _string_prop("可选 .eprj3 工程路径。"),
+            "pcb_name": _string_prop("可选 PCB 文档名称。"),
+        },
+        ["evidence_path", "cpl_path", "out_path"],
     ),
 ]
 
@@ -365,6 +395,48 @@ def _tool_pack_check(arguments):
     return _callable(pack, pack_name, "check_production_pack")(evidence, cpl, pcb_data=pcb_data)
 
 
+def _tool_pre_order(arguments):
+    preorder_name = "pcb_doctor.preorder"
+    preorder = _import_optional(preorder_name)
+    if preorder is None:
+        _missing_module(preorder_name, "pcb_doctor_pre_order")
+    evidence = _read_json(arguments["evidence_path"], "证据")
+    project = Path(arguments["project_path"]).expanduser() if arguments.get("project_path") else None
+    cpl = Path(arguments["cpl_path"]).expanduser() if arguments.get("cpl_path") else None
+    gerber = Path(arguments["gerber_path"]).expanduser() if arguments.get("gerber_path") else None
+    return _callable(preorder, preorder_name, "run_preorder")(
+        evidence,
+        project_path=project,
+        cpl_path=cpl,
+        gerber_path=gerber,
+        connector=arguments.get("connector"),
+        ground=arguments.get("ground", "GND"),
+        pcb_name=arguments.get("pcb_name"),
+    )
+
+
+def _tool_pack_fix_preview(arguments):
+    preorder_name = "pcb_doctor.preorder"
+    preorder = _import_optional(preorder_name)
+    if preorder is None:
+        _missing_module(preorder_name, "pcb_doctor_pack_fix_preview")
+    evidence_path = Path(arguments["evidence_path"]).expanduser()
+    evidence = _read_json(arguments["evidence_path"], "证据")
+    cpl = Path(arguments["cpl_path"]).expanduser()
+    out = Path(arguments["out_path"]).expanduser()
+    project = Path(arguments["project_path"]).expanduser() if arguments.get("project_path") else None
+    # approve is locked to False in MCP so preview never writes disk.
+    return _callable(preorder, preorder_name, "clean_cpl")(
+        evidence,
+        cpl,
+        out,
+        approve=False,
+        project_path=project,
+        pcb_name=arguments.get("pcb_name"),
+        protected_paths=(evidence_path,),
+    )
+
+
 _HANDLERS = {
     "pcb_doctor_audit": _tool_audit,
     "pcb_doctor_plan": _tool_plan,
@@ -373,6 +445,8 @@ _HANDLERS = {
     "pcb_doctor_report": _tool_report,
     "pcb_doctor_pcb_sync": _tool_pcb_sync,
     "pcb_doctor_pack_check": _tool_pack_check,
+    "pcb_doctor_pre_order": _tool_pre_order,
+    "pcb_doctor_pack_fix_preview": _tool_pack_fix_preview,
 }
 
 

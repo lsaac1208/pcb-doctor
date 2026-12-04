@@ -319,12 +319,12 @@ python3 -B scripts/demo_mcp_client.py --framing content-length --json
 PCB Doctor MCP 演示
 帧协议 ndjson
 [1/6] initialize
-      状态 就绪 · 服务 pcb-doctor 0.3.0 · 协议 2024-11-05
+      状态 就绪 · 服务 pcb-doctor 0.5.0 · 协议 2024-11-05
 [2/6] notifications/initialized
       状态 已发送 · 该通知无响应
 [3/6] tools/list
-      状态 就绪 · 共 7 个工具
-      pcb_doctor_audit、pcb_doctor_plan、pcb_doctor_diff、pcb_doctor_fix_preview、pcb_doctor_report、pcb_doctor_pcb_sync、pcb_doctor_pack_check
+      状态 就绪 · 共 9 个工具
+      pcb_doctor_audit、pcb_doctor_plan、pcb_doctor_diff、pcb_doctor_fix_preview、pcb_doctor_report、pcb_doctor_pcb_sync、pcb_doctor_pack_check、pcb_doctor_pre_order、pcb_doctor_pack_fix_preview
 [4/6] pcb_doctor_audit
       调用成功 · 门禁 fail · 健康度 75
       阻断 J1.B5 → R2：R2 未出现在目标 BOM，CC2 下拉无法装配。
@@ -339,13 +339,13 @@ PCB Doctor MCP 演示
 demo exit=0
 ```
 
-`--json` 与 `--framing content-length` 一起跑时，stdout 是 JSON，`ok` 为 `true`，`framing` 为 `content-length`，`toolCount` 为 `7`。三条 headline 与上面三道门禁相同：R2 阻断、`J1.B5` 从原理图 `GND` 漂到 PCB `CC2`、贴片坐标 DNP 泄漏 R2。健康度依次是 `75`、`75`、`50`。
+`--json` 与 `--framing content-length` 一起跑时，stdout 是 JSON，`ok` 为 `true`，`framing` 为 `content-length`，`toolCount` 为 `9`。三条 headline 与上面三道门禁相同：R2 阻断、`J1.B5` 从原理图 `GND` 漂到 PCB `CC2`、贴片坐标 DNP 泄漏 R2。健康度依次是 `75`、`75`、`50`。
 
 pcb-sync 用的是建模快照 `drifted.json`，pack-check 用的是夹具 `usbc-dnp-leaked.csv`。口播不要把它们说成工厂文件。
 
 **口播字幕稿**
 
-Agent 不用读源码。SKILL.md 规定先 audit，只有 pass 才放行。这个零依赖客户端连上 MCP，列出 7 个工具，然后三道门禁都拦住了：R2 不在目标 BOM，J1.B5 的 PCB 网络漂成 CC2，贴片坐标仍留着不该贴的 R2。调用成功，所以演示进程是退出码 0。
+Agent 不用读源码。SKILL.md 规定先 audit，只有 pass 才放行。这个零依赖客户端连上 MCP，列出 9 个工具，然后三道门禁都拦住了：R2 不在目标 BOM，J1.B5 的 PCB 网络漂成 CC2，贴片坐标仍留着不该贴的 R2。调用成功，所以演示进程是退出码 0。
 
 ## 2:40–3:00 实物双变体预留镜位与收尾
 

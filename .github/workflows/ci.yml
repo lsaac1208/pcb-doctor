@@ -215,6 +215,41 @@ jobs:
           if (expect(1, ["pack-check", str(demo / "r2-dnp.json"), str(demo / "cpl-basis-utf16.csv"), "--project", str(demo_proj)]).get("healthScore")) != 50:
               fail("demo-board pack-check dnp failed")
 
+          with tempfile.TemporaryDirectory() as v05_dir:
+              v05_path = Path(v05_dir)
+              po_html = v05_path / "preorder.html"
+              po_ok = expect(0, [
+                  "pre-order", str(demo / "basis.json"),
+                  "--project", str(demo_proj),
+                  "--cpl", str(demo / "cpl-basis-utf16.csv"),
+                  "--gerber", str(demo / "gerber.zip"),
+                  "--html-out", str(po_html),
+              ])
+              if (po_ok.get("status"), po_ok.get("healthScore")) != ("pass", 100) or not po_html.is_file():
+                  fail("demo-board pre-order basis failed: %r" % (po_ok.get("status"),))
+              po_dnp = expect(1, [
+                  "pre-order", str(demo / "r2-dnp.json"),
+                  "--project", str(demo_proj),
+                  "--cpl", str(demo / "cpl-basis-utf16.csv"),
+                  "--gerber", str(demo / "gerber.zip"),
+              ])
+              if (po_dnp.get("status"), po_dnp.get("healthScore")) != ("fail", 25):
+                  fail("demo-board pre-order dnp failed: %r" % ((po_dnp.get("status"), po_dnp.get("healthScore")),))
+              clean_cpl_out = v05_path / "clean-cpl.csv"
+              pf_ok = expect(0, [
+                  "pack-fix", str(demo / "r2-dnp.json"), str(demo / "cpl-basis-utf16.csv"),
+                  "--project", str(demo_proj), "--out", str(clean_cpl_out), "--approve",
+              ])
+              if pf_ok.get("status") != "pass" or not clean_cpl_out.is_file():
+                  fail("demo-board pack-fix failed: %r" % (pf_ok,))
+              eext_out = v05_path / "pcb-doctor-ext.eext"
+              eext_build = subprocess.run(
+                  [sys.executable, "-B", str(ROOT / "easyeda-extension" / "build_eext.py"), "--out", str(eext_out)],
+                  cwd=str(ROOT), capture_output=True, text=True, encoding="utf-8", timeout=60,
+              )
+              if eext_build.returncode != 0 or not eext_out.is_file():
+                  fail("eext build failed: rc=%s stdout=%s stderr=%s" % (eext_build.returncode, eext_build.stdout, eext_build.stderr))
+
           demo_mcp = subprocess.run(
               [sys.executable, "-B", str(ROOT / "scripts" / "demo_mcp_client.py"), "--framing", "content-length", "--json"],
               cwd=str(ROOT), capture_output=True, text=True, encoding="utf-8", timeout=60,

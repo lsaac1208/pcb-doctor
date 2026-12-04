@@ -33,6 +33,8 @@ EXPECTED_TOOLS = (
     "pcb_doctor_report",
     "pcb_doctor_pcb_sync",
     "pcb_doctor_pack_check",
+    "pcb_doctor_pre_order",
+    "pcb_doctor_pack_fix_preview",
 )
 
 AUDIT_EVIDENCE = ROOT / "examples" / "usb-c-cc" / "r2-dnp.json"
@@ -367,7 +369,7 @@ def run_demo(framing):
             "tools": names,
         })
         if names != list(EXPECTED_TOOLS):
-            raise DemoFailure("tools/list 返回了 {0} 个工具，与约定的 7 个工具不一致".format(len(names)))
+            raise DemoFailure("tools/list 返回了 {0} 个工具，与约定的 {1} 个工具不一致".format(len(names), len(EXPECTED_TOOLS)))
 
         calls = (
             (3, "pcb_doctor_audit", {

@@ -33,6 +33,8 @@ TOOL_NAMES = (
     "pcb_doctor_report",
     "pcb_doctor_pcb_sync",
     "pcb_doctor_pack_check",
+    "pcb_doctor_pre_order",
+    "pcb_doctor_pack_fix_preview",
 )
 
 
@@ -104,7 +106,7 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(response["result"], {
             "protocolVersion": "2025-03-26",
             "capabilities": {"tools": {}},
-            "serverInfo": {"name": "pcb-doctor", "version": "0.3.0"},
+            "serverInfo": {"name": "pcb-doctor", "version": "0.5.0"},
         })
         fallback = handle_message(request("initialize", {"protocolVersion": "2099-01-01"}, 2))
         self.assertEqual(fallback["result"]["protocolVersion"], "2024-11-05")
@@ -122,7 +124,7 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(ping["result"], {})
         self.assertNotIn("error", ping)
 
-    def test_tools_list_publishes_seven_strict_schemas(self):
+    def test_tools_list_publishes_strict_schemas(self):
         self.assertEqual([tool["name"] for tool in TOOL_DEFINITIONS], list(TOOL_NAMES))
         response = handle_message(request("tools/list"))
         tools = response["result"]["tools"]
@@ -361,6 +363,31 @@ class ToolTests(unittest.TestCase):
         # PCB Sync Fixture has J1 angle=0 while usbc-basis-utf16 has J1 angle=180 -> real placement check catches it!
         self.assertEqual(packed["status"], "fail")
         self.assertTrue(any(c["ruleId"] == "R-CPL-PLACEMENT" and c["status"] == "fail" for c in packed["checks"]))
+
+        # Verify v0.5 pre_order and pack_fix_preview tools end-to-end on demo-board!
+        demo = ROOT / "examples" / "demo-board"
+        demo_proj = demo / "project" / "PCB Doctor USB-C Power Demo.eprj3"
+        pre, pre_err = structured(call_tool("pcb_doctor_pre_order", {
+            "evidence_path": str(demo / "basis.json"),
+            "project_path": str(demo_proj),
+            "cpl_path": str(demo / "cpl-basis-utf16.csv"),
+            "gerber_path": str(demo / "gerber.zip"),
+        }))
+        self.assertFalse(pre_err)
+        self.assertEqual((pre["status"], pre["healthScore"]), ("pass", 100))
+
+        with tempfile.TemporaryDirectory() as folder:
+            preview_out = Path(folder) / "clean.csv"
+            cleaned, clean_err = structured(call_tool("pcb_doctor_pack_fix_preview", {
+                "evidence_path": str(demo / "r2-dnp.json"),
+                "cpl_path": str(demo / "cpl-basis-utf16.csv"),
+                "out_path": str(preview_out),
+                "project_path": str(demo_proj),
+            }))
+            self.assertFalse(clean_err)
+            self.assertEqual(cleaned["status"], "dry-run")
+            self.assertTrue(cleaned["preconditionsPassed"])
+            self.assertFalse(preview_out.exists())
 
     def test_jsonrpc_envelope_batch_and_bad_frames(self):
         self.assertEqual(handle_message({})["error"]["code"], -32600)
