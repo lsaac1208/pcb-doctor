@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pcb-doctor"
+version = "0.5.0"
+description = "嘉立创 EDA 首板上电与装配变体闭环验收工具"
+readme = "README.md"
+requires-python = ">=3.9"
+license = {text = "MIT"}
+authors = [{name = "lsaac1208"}]
+keywords = ["eda", "pcb", "easyeda", "jlceda", "bom"]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/lsaac1208/pcb-doctor"
+Repository = "https://github.com/lsaac1208/pcb-doctor"
+Issues = "https://github.com/lsaac1208/pcb-doctor/issues"
+
+[project.scripts]
+pcb-doctor = "pcb_doctor.__main__:main"
+pcb-doctor-mcp = "pcb_doctor.mcp_server:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["pcb_doctor*", "scripts*"]
+namespaces = true
+
+[tool.setuptools.package-data]
+scripts = ["*.js"]
