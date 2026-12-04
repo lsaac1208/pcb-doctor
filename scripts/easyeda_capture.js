@@ -1,4 +1,4 @@
-const { projectPath, schematic, pageId, omit } = __CLI__.args;
+const { projectPath, schematic, pageId, omit, includeCpl, pcb } = __CLI__.args;
 const documents = eda.dmt_EditorControl;
 const manufacturing = eda.sch_ManufactureData;
 
@@ -6,6 +6,27 @@ async function readBom() {
     const file = await manufacturing.getBomFile('assembly', 'csv');
     if (!file?.size) throw new Error('EDA returned an empty BOM');
     return await file.text();
+}
+
+if (includeCpl) {
+    const pcbs = await eda.dmt_Pcb.getAllPcbsInfo();
+    if (!pcbs.length) throw new Error('工程中没有 PCB 文档');
+    const matches = pcb === undefined ? pcbs : pcbs.filter(item => item.name === pcb);
+    if (matches.length !== 1) {
+        throw new Error(pcb === undefined
+            ? '工程有多个 PCB，请用 --pcb 指定名称'
+            : `无法按名称唯一确定 PCB：${pcb}`);
+    }
+    const [selectedPcb] = matches;
+    const pcbTab = await documents.openDocument(selectedPcb.uuid);
+    if (!pcbTab || !await documents.waitForDocumentReady(pcbTab)) throw new Error('PCB did not open');
+
+    const cplFile = await eda.pcb_ManufactureData.getPickAndPlaceFile('cpl', 'csv');
+    if (!cplFile?.size) throw new Error('EDA returned an empty pick-and-place file');
+    const buf = new Uint8Array(await cplFile.arrayBuffer());
+    let bin = '';
+    for (let i = 0; i < buf.length; i++) bin += String.fromCharCode(buf[i]);
+    return { cplBase64: btoa(bin) };
 }
 
 if (omit) {

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import base64
 import json
 import os
 from pathlib import Path
@@ -18,20 +19,34 @@ from pcb_doctor import EvidenceError, RD_OHMS, SCHEMA, bom_items, read_ohms
 
 CAPTURE = Path(__file__).with_name("easyeda_capture.js").resolve()
 MAC_CLI = Path("/Applications/嘉立创EDA(专业版).app/Contents/MacOS/LCEDA-Pro")
+EDA_STARTUP_HINT = (
+    "请运行 LCEDA-Pro doctor 检查连接。如有残留的 --owner 进程，"
+    "运行 LCEDA-Pro stop 清理，然后手动打开一次嘉立创 EDA 专业版客户端再重试。"
+)
 
 
 def eda_call(executable, *args):
     env = os.environ.copy()
     env.pop("ELECTRON_RUN_AS_NODE", None)
-    result = subprocess.run(
-        [str(executable), *args], capture_output=True, encoding="utf-8", env=env, timeout=75
-    )
+    try:
+        result = subprocess.run(
+            [str(executable), *args], capture_output=True, encoding="utf-8", env=env, timeout=75
+        )
+    except subprocess.TimeoutExpired as error:
+        raise EvidenceError(f"嘉立创 EDA 调用超时（{error.timeout} 秒）。{EDA_STARTUP_HINT}") from error
     try:
         envelope = json.loads(result.stdout)
     except ValueError as error:
-        raise EvidenceError(f"嘉立创 EDA 没有返回 JSON（退出码 {result.returncode}）") from error
+        message = f"嘉立创 EDA 没有返回 JSON（退出码 {result.returncode}）"
+        if "command-space-missing" in result.stdout or "command-space-missing" in result.stderr:
+            message += f"（command-space-missing）。{EDA_STARTUP_HINT}"
+        raise EvidenceError(message) from error
     if result.returncode or envelope.get("ok") is not True:
-        raise EvidenceError(envelope.get("error", {}).get("message", "嘉立创 EDA 调用失败"))
+        error = envelope.get("error", {})
+        message = error.get("message", "嘉立创 EDA 调用失败")
+        if error.get("code") == "command-space-missing" or "command-space-missing" in str(message):
+            message = f"{message}。{EDA_STARTUP_HINT}"
+        raise EvidenceError(message)
     return envelope["value"]
 
 
@@ -122,10 +137,43 @@ def checked_boms(evidence):
     return basis, effective
 
 
-def collect(project, schematic, requested_variant, executable):
+def cpl_destination(path, source_directory):
+    if path.is_symlink():
+        raise EvidenceError("--cpl-out 不能指向符号链接")
+    try:
+        destination = path.resolve()
+    except RuntimeError as error:
+        raise EvidenceError("无法解析 --cpl-out 路径") from error
+    if destination.is_relative_to(source_directory) or any(
+        parent.exists() and parent.samefile(source_directory) for parent in destination.parents
+    ):
+        raise EvidenceError("--cpl-out 必须位于源工程目录之外")
+    return destination
+
+
+def write_cpl(destination, encoded):
+    if not isinstance(encoded, str) or not encoded:
+        raise EvidenceError("嘉立创 EDA 没有返回贴片坐标数据")
+    try:
+        content = base64.b64decode(encoded, validate=True)
+    except ValueError as error:
+        raise EvidenceError("贴片坐标的 Base64 数据无效") from error
+    if not content:
+        raise EvidenceError("嘉立创 EDA 返回了空的贴片坐标")
+
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=destination.parent, prefix=".pcb-doctor-") as temp:
+        staged = Path(temp) / "cpl"
+        staged.write_bytes(content)
+        staged.replace(destination)
+
+
+def collect(project, schematic, requested_variant, executable, *, cpl_out=None, pcb_name=None):
     project = project.resolve(strict=True)
     if project.suffix.lower() != ".eprj3" or not project.is_file():
         raise EvidenceError("请选择嘉立创 EDA 的 .eprj3 工程索引")
+    if cpl_out is not None:
+        cpl_destination(cpl_out, project.parent)
     executable = executable or Path(shutil.which("lceda-pro") or MAC_CLI)
     if not executable.is_file():
         raise EvidenceError("找不到嘉立创 EDA CLI，请通过 --eda-cli 指定其执行文件")
@@ -141,7 +189,10 @@ def collect(project, schematic, requested_variant, executable):
 
         session = eda_call(executable, "open", "--path", str(copy), "--headless", "true")
         session_id = session["sessionId"]
-        invoke = ("invoke", "--session", session_id, "--timeout", "60000", "--code-file", str(CAPTURE))
+        invoke = (
+            "invoke", "--session", session_id, "--ext-uuid", "eda",
+            "--timeout", "60000", "--code-file", str(CAPTURE),
+        )
         try:
             if Path(session["path"]).resolve() != copy.resolve():
                 raise EvidenceError("EDA 会话没有打开临时工程副本")
@@ -167,6 +218,12 @@ def collect(project, schematic, requested_variant, executable):
                 "bomSource": "easyeda-scratch-project" if omissions else "easyeda-basis",
             }
             checked_boms(capture)
+            if cpl_out is not None:
+                params = {"includeCpl": True}
+                if pcb_name is not None:
+                    params["pcb"] = pcb_name
+                cpl = eda_call(executable, *invoke, "--args", json.dumps(params))
+                write_cpl(cpl_destination(cpl_out, project.parent), cpl.get("cplBase64"))
             return capture
         finally:
             try:
@@ -265,6 +322,8 @@ def main():
     export.add_argument("--schematic", required=True)
     export.add_argument("--variant", default="basis")
     export.add_argument("--eda-cli", type=Path)
+    export.add_argument("--cpl-out", type=Path, help="将贴片坐标原始文件写到源工程目录之外")
+    export.add_argument("--pcb", help="与 --cpl-out 配合指定 PCB 名称（单板工程可省略）")
     review = commands.add_parser("check", help="根据已导出的证据检查 USB-C CC 下拉")
     review.add_argument("evidence", type=Path)
     review.add_argument("--connector", required=True)
@@ -320,7 +379,8 @@ def main():
 
     try:
         if args.command == "collect":
-            result = collect(args.project, args.schematic, args.variant, args.eda_cli)
+            result = collect(args.project, args.schematic, args.variant, args.eda_cli,
+                             cpl_out=args.cpl_out, pcb_name=args.pcb)
         elif args.command == "check":
             evidence = json.loads(args.evidence.read_text(encoding="utf-8"))
             result = check(evidence, args.connector, args.ground)
