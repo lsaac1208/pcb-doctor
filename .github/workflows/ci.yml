@@ -246,6 +246,23 @@ jobs:
               ])
               if pf_ok.get("status") != "pass" or not clean_cpl_out.is_file():
                   fail("demo-board pack-fix failed: %r" % (pf_ok,))
+              badge = ROOT / "examples" / "badge-firmware"
+              fw_ok = expect(0, [
+                  "firmware-easyeda", str(badge / "badge-snapshot.json"), str(badge / "manifest-healthy.json"),
+                  "--html-out", str(v05_path / "badge-fw.html"),
+              ])
+              if (fw_ok.get("status"), fw_ok.get("healthScore")) != ("pass", 100):
+                  fail("badge firmware-easyeda healthy failed: %r" % (fw_ok.get("status"),))
+              fw_addr = expect(1, [
+                  "firmware-easyeda", str(badge / "badge-snapshot.json"), str(badge / "manifest-wrong-addr.json"),
+              ])
+              if fw_addr.get("status") != "fail":
+                  fail("badge firmware-easyeda wrong-addr failed: %r" % (fw_addr.get("status"),))
+              fw_bus = expect(1, [
+                  "firmware-easyeda", str(badge / "badge-snapshot.json"), str(badge / "manifest-wrong-bus.json"),
+              ])
+              if fw_bus.get("status") != "fail":
+                  fail("badge firmware-easyeda wrong-bus failed: %r" % (fw_bus.get("status"),))
               eext_out = v05_path / "pcb-doctor-ext.eext"
               eext_build = subprocess.run(
                   [sys.executable, "-B", str(ROOT / "easyeda-extension" / "build_eext.py"), "--out", str(eext_out)],

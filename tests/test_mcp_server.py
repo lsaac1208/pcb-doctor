@@ -36,6 +36,7 @@ TOOL_NAMES = (
     "pcb_doctor_pre_order",
     "pcb_doctor_pack_fix_preview",
     "pcb_doctor_firmware_check",
+    "pcb_doctor_firmware_easyeda",
 )
 
 
@@ -107,7 +108,7 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(response["result"], {
             "protocolVersion": "2025-03-26",
             "capabilities": {"tools": {}},
-            "serverInfo": {"name": "pcb-doctor", "version": "0.5.0"},
+            "serverInfo": {"name": "pcb-doctor", "version": "0.6.0"},
         })
         fallback = handle_message(request("initialize", {"protocolVersion": "2099-01-01"}, 2))
         self.assertEqual(fallback["result"]["protocolVersion"], "2024-11-05")
@@ -712,6 +713,22 @@ class StdioTests(unittest.TestCase):
             for pipe in (proc2.stdin, proc2.stdout, proc2.stderr):
                 if pipe and not pipe.closed:
                     pipe.close()
+
+    def test_firmware_easyeda_tool_checks_badge_manifests(self):
+        badge = ROOT / "examples" / "badge-firmware"
+        ok, ok_err = structured(call_tool("pcb_doctor_firmware_easyeda", {
+            "evidence_path": str(badge / "badge-snapshot.json"),
+            "manifest_path": str(badge / "manifest-healthy.json"),
+        }))
+        self.assertFalse(ok_err)
+        self.assertEqual((ok["status"], ok["healthScore"]), ("pass", 100))
+        bad, bad_err = structured(call_tool("pcb_doctor_firmware_easyeda", {
+            "evidence_path": str(badge / "badge-snapshot.json"),
+            "manifest_path": str(badge / "manifest-wrong-addr.json"),
+        }))
+        self.assertFalse(bad_err)
+        self.assertEqual((bad["status"], bad["healthScore"]), ("fail", 75))
+        self.assertIn("FW-EEDA-ADDR-U2", [item["id"] for item in bad["checks"] if item["status"] == "fail"])
 
 
 if __name__ == "__main__":

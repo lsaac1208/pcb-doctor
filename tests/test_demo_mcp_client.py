@@ -25,6 +25,7 @@ TOOLS = (
     "pcb_doctor_pre_order",
     "pcb_doctor_pack_fix_preview",
     "pcb_doctor_firmware_check",
+    "pcb_doctor_firmware_easyeda",
 )
 
 
@@ -51,7 +52,7 @@ class DemoMcpClientTests(unittest.TestCase):
     def assert_story(self, text):
         for name in TOOLS:
             self.assertIn(name, text)
-        self.assertIn("共 10 个工具", text)
+        self.assertIn("共 11 个工具", text)
         self.assertIn("阻断 J1.B5 → R2", text)
         self.assertIn("漂移 J1.B5：原理图 GND，PCB CC2", text)
         self.assertIn("DNP 泄漏 R2", text)
@@ -80,7 +81,7 @@ class DemoMcpClientTests(unittest.TestCase):
                 payload = json.loads(stdout)
                 self.assertTrue(payload["ok"])
                 self.assertEqual(payload["framing"], framing)
-                self.assertEqual(payload["toolCount"], 10)
+                self.assertEqual(payload["toolCount"], 11)
                 self.assertEqual(payload["tools"], list(TOOLS))
                 self.assertEqual(payload["server"]["name"], "pcb-doctor")
                 steps = {step["name"]: step for step in payload["steps"]}

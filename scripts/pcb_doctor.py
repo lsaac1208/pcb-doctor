@@ -315,7 +315,7 @@ def read_json(path):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="核验嘉立创 EDA 原理图与装配证据")
+    parser = argparse.ArgumentParser(prog="pcb-doctor", description="核验嘉立创 EDA 原理图、装配变体、生产包与固件跨层证据")
     commands = parser.add_subparsers(dest="command", required=True)
     export = commands.add_parser("collect", help="用嘉立创 EDA 导出原理图网表和装配 BOM")
     export.add_argument("project", type=Path)
@@ -329,7 +329,7 @@ def main():
     review.add_argument("--connector", required=True)
     review.add_argument("--ground", default="GND")
     report_commands = {
-        "audit": "检查 USB-C、电源去耦、BOM 和装配变体",
+        "audit": "检查 USB-C、电源去耦、BOM、装配变体及 I²C/晶振/复位/LED 高频硬件规则",
         "plan": "从证据生成受控修复计划",
         "diff": "比较两份装配证据或审查报告",
         "report": "渲染 HTML 审查报告",
@@ -400,8 +400,15 @@ def main():
     firmware.add_argument("--schematic", required=True, type=Path, help="含 U1、U3 的 KiCad 原理图子页")
     firmware.add_argument("--bom", type=Path, help="核对发单位号、器件值和封装")
     firmware.add_argument("--image", type=Path, help="与所选构建 zephyr.bin 核对的待烧录原始 BIN")
-
     firmware.add_argument("--html-out", type=Path, help="输出固件、焊盘与订单的离线核验报告")
+
+    fw_eeda = commands.add_parser("firmware-easyeda", help="零依赖核验嘉立创原生 .enet/.eprj3 硬件拓扑与通用固件外设清单")
+    fw_eeda.add_argument("evidence", type=Path, help="嘉立创 .enet 2.0.0 装配证据 JSON")
+    fw_eeda.add_argument("manifest", type=Path, help="固件外设清单 JSON（pcb-doctor/firmware-manifest/v1）")
+    fw_eeda.add_argument("--project", type=Path, help="可选 .eprj3 工程路径，交叉核验 .epcb2 焊盘网络")
+    fw_eeda.add_argument("--pcb", help="可选 PCB 名称（多板工程使用）")
+    fw_eeda.add_argument("--ground", default="GND")
+    fw_eeda.add_argument("--html-out", type=Path, help="可选：同步输出离线单页 HTML 报告")
 
     commands.add_parser("mcp", help="启动零依赖 stdio MCP Server（JSON-RPC 2.0）")
     args = parser.parse_args()
@@ -428,6 +435,35 @@ def main():
                 protected = [p for p in (args.pcb, args.schematic, args.bom, args.image) if p is not None]
                 atomic_write_bytes(args.html_out, render_firmware_report(result).encode("utf-8"),
                                    protected_paths=protected, project_path=args.build_dir, suffix=".html")
+                result["htmlOutput"] = str(args.html_out)
+        elif args.command == "firmware-easyeda":
+            from pcb_doctor.firmware_easyeda import check_easyeda_firmware
+            from pcb_doctor.preorder import atomic_write_bytes, validate_output_path
+
+            protected = [p for p in (args.evidence, args.manifest, args.project) if p is not None]
+            if args.html_out is not None:
+                _, guard = validate_output_path(
+                    args.html_out, protected_paths=protected, project_path=args.project,
+                )
+                if guard:
+                    raise EvidenceError(f"--html-out 路径不安全：{guard}")
+            result = check_easyeda_firmware(
+                read_json(args.evidence),
+                read_json(args.manifest),
+                project_path=args.project,
+                pcb_name=args.pcb,
+                ground=args.ground,
+            )
+            if args.html_out is not None:
+                from pcb_doctor.report_html import render_html_report
+
+                atomic_write_bytes(
+                    args.html_out,
+                    render_html_report(result).encode("utf-8"),
+                    protected_paths=protected,
+                    project_path=args.project,
+                    suffix=".html",
+                )
                 result["htmlOutput"] = str(args.html_out)
         elif args.command == "check":
             evidence = json.loads(args.evidence.read_text(encoding="utf-8"))

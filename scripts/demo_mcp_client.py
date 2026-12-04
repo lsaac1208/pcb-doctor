@@ -36,6 +36,7 @@ EXPECTED_TOOLS = (
     "pcb_doctor_pre_order",
     "pcb_doctor_pack_fix_preview",
     "pcb_doctor_firmware_check",
+    "pcb_doctor_firmware_easyeda",
 )
 
 AUDIT_EVIDENCE = ROOT / "examples" / "usb-c-cc" / "r2-dnp.json"

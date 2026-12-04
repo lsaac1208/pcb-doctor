@@ -28,7 +28,7 @@ from .rules import REPORT_SCHEMA, audit
 
 PROTOCOL_VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18")
 DEFAULT_PROTOCOL = PROTOCOL_VERSIONS[0]
-SERVER_INFO = {"name": "pcb-doctor", "version": "0.5.0"}
+SERVER_INFO = {"name": "pcb-doctor", "version": "0.6.0"}
 MAX_MESSAGE_BYTES = 32 * 1024 * 1024
 
 PARSE_ERROR = -32700
@@ -144,8 +144,7 @@ TOOL_DEFINITIONS = [
     ),
     _tool(
         "pcb_doctor_pcb_sync",
-        "核对原理图装配证据与 PCB。软调用 pcb_doctor.pcb_sync.check_pcb_sync；"
-        "模块尚未合入时返回可读错误，合入后自动生效。",
+        "核对原理图装配证据与 .epcb2 PCB 焊盘网络、封装与重复位号。",
         {
             "evidence_path": _string_prop("pcb-doctor/easyeda-assembly/v1 证据 JSON 路径。"),
             "project_path": _string_prop("嘉立创 EDA 工程目录或 .eprj3 路径。"),
@@ -209,6 +208,18 @@ TOOL_DEFINITIONS = [
             "image_path": _string_prop("可选待烧录原始 BIN。"),
         },
         ["build_dir", "pcb_path", "schematic_path"],
+    ),
+    _tool(
+        "pcb_doctor_firmware_easyeda",
+        "纯标准库零依赖核验任意嘉立创原生 .enet 2.0.0 装配证据与固件外设清单（I²C/SPI 总线连通、上拉、硬件地址绑带与协议模式，可选 .eprj3 焊盘交叉验证）。",
+        {
+            "evidence_path": _string_prop("pcb-doctor/easyeda-assembly/v1 证据 JSON 路径。"),
+            "manifest_path": _string_prop("pcb-doctor/firmware-manifest/v1 固件外设清单 JSON 路径。"),
+            "project_path": _string_prop("可选 .eprj3 工程路径，交叉核验 .epcb2 焊盘网络。"),
+            "pcb_name": _string_prop("可选 PCB 文档名称。"),
+            "ground": _string_prop("地网络名称。", default="GND"),
+        },
+        ["evidence_path", "manifest_path"],
     ),
 ]
 
@@ -472,8 +483,24 @@ def _tool_firmware_check(arguments):
     return check_firmware(**{key: Path(value).expanduser() for key, value in arguments.items()})
 
 
+def _tool_firmware_easyeda(arguments):
+    from .firmware_easyeda import check_easyeda_firmware
+
+    evidence = _read_json(arguments["evidence_path"], "证据")
+    manifest = _read_json(arguments["manifest_path"], "固件外设清单")
+    project = Path(arguments["project_path"]).expanduser() if arguments.get("project_path") else None
+    return check_easyeda_firmware(
+        evidence,
+        manifest,
+        project_path=project,
+        pcb_name=arguments.get("pcb_name"),
+        ground=arguments.get("ground", "GND"),
+    )
+
+
 _HANDLERS = {
     "pcb_doctor_firmware_check": _tool_firmware_check,
+    "pcb_doctor_firmware_easyeda": _tool_firmware_easyeda,
     "pcb_doctor_audit": _tool_audit,
     "pcb_doctor_plan": _tool_plan,
     "pcb_doctor_diff": _tool_diff,
