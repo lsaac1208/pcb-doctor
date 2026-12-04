@@ -1,0 +1,9 @@
+{"type":"DOCHEAD"}||{"docType":"COMPONENT_GROUP_DATA","client":"916b1c80ff17928f","uuid":"bfcae0854886ff55@e691c3daf9feda6d","updateTime":1796350120606,"version":"1796350120606","editVersion":"4.1.105","user":{}}|
+{"type":"GROUP_DATA","ticket":101,"id":"1a4b9a9a46196aed"}||{"Add into BOM":"no"}|
+{"type":"DOCHEAD"}||{"docType":"VARIANT","client":"916b1c80ff17928f","uuid":"d800fced380302d5","updateTime":1796350120606,"version":"1796350120606","editVersion":"4.1.105","user":{}}|
+{"type":"META","ticket":102,"id":"META"}||{"title":"R2-DNP","schematicId":"d7a5d21dce0783ff","description":"Faulty CC2 pull-down DNP variant"}|
+{"type":"META_Z_INDEX","ticket":103,"id":"META_Z_INDEX"}||{"zIndex":1}|
+{"type":"VARIANT_GROUPED","ticket":104,"id":"VARIANT_GROUPED"}||{"notGrouped":false}|
+{"type":"DOCHEAD"}||{"docType":"COMPONENT_GROUP","client":"916b1c80ff17928f","uuid":"e691c3daf9feda6d","updateTime":1796350120606,"version":"1796350120606","editVersion":"4.1.105","user":{}}|
+{"type":"META","ticket":105,"id":"META"}||{"title":"CC2-R2","schematicId":"d7a5d21dce0783ff","belong":"d800fced380302d5","parent":""}|
+{"type":"META_Z_INDEX","ticket":106,"id":"META_Z_INDEX"}||{"zIndex":0}|
