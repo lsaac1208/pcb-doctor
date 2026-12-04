@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 大众评审 10 分钟任务卡
+    url: https://github.com/lsaac1208/pcb-doctor/blob/main/docs/public-review-task-card.md
+    about: 按统一任务卡在约 10 分钟内验证诊断、异常拦截、隔离修复与离线报告。
+  - name: 立项申报与验收表
+    url: https://github.com/lsaac1208/pcb-doctor/blob/main/docs/proposal-and-acceptance.md
+    about: 查看退出码约定、可机测验收目标（G1–G5）与当前交付范围。

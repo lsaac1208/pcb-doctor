@@ -1,0 +1,217 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: utf-8
+  PYTHONDONTWRITEBYTECODE: "1"
+
+jobs:
+  test:
+    name: ${{ matrix.os }} / Python ${{ matrix.python-version }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python-version: ["3.9", "3.12"]
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Run unit tests
+        run: python -B -m unittest discover -s tests -v
+
+      - name: Cross-platform CLI smoke
+        shell: python
+        run: |
+          import json
+          import os
+          import subprocess
+          import sys
+          import tempfile
+          from pathlib import Path
+
+          ROOT = Path.cwd()
+          CLI = ROOT / "scripts" / "pcb_doctor.py"
+          USB = ROOT / "examples" / "usb-c-cc"
+          POWER = ROOT / "examples" / "power-mcu"
+
+
+          def fail(message):
+              print("SMOKE FAIL: " + message)
+              raise SystemExit(1)
+
+
+          def invoke(args):
+              env = os.environ.copy()
+              env["PYTHONUTF8"] = "1"
+              env["PYTHONIOENCODING"] = "utf-8"
+              env["PYTHONDONTWRITEBYTECODE"] = "1"
+              completed = subprocess.run(
+                  [sys.executable, "-B", str(CLI), *args],
+                  cwd=str(ROOT),
+                  capture_output=True,
+                  text=True,
+                  encoding="utf-8",
+                  errors="strict",
+                  env=env,
+              )
+              if completed.stderr.strip():
+                  fail("stderr for %s: %s" % (args, completed.stderr))
+              try:
+                  payload = json.loads(completed.stdout)
+              except json.JSONDecodeError as exc:
+                  fail("JSON for %s: %s\n%s" % (args, exc, completed.stdout))
+              return completed.returncode, payload, completed.stdout
+
+
+          def same_twice(args):
+              first = invoke(args)
+              second = invoke(args)
+              if first != second:
+                  fail("repeated runs differ for %s" % (args,))
+              return first
+
+
+          def expect(code, args):
+              got, payload, _raw = same_twice(args)
+              if got != code:
+                  fail("exit %s != %s for %s" % (got, code, args))
+              return payload
+
+
+          if not CLI.is_file():
+              fail("missing %s; run this step from the repository root" % CLI)
+
+          basis = expect(0, ["check", str(USB / "basis.json"), "--connector", "J1"])
+          if basis.get("status") != "pass":
+              fail("check basis status %r" % (basis.get("status"),))
+          basis_pins = [(item.get("pin"), item.get("resistor"), item.get("status")) for item in basis.get("checks", [])]
+          if basis_pins != [("J1.A5", "R1", "pass"), ("J1.B5", "R2", "pass")]:
+              fail("check basis pins %r" % (basis_pins,))
+
+          dnp = expect(1, ["check", str(USB / "r2-dnp.json"), "--connector", "J1"])
+          if dnp.get("status") != "fail":
+              fail("check r2-dnp status %r" % (dnp.get("status"),))
+          dnp_fail = dnp.get("checks", [{}, {}])[1]
+          if (dnp_fail.get("pin"), dnp_fail.get("resistor"), dnp_fail.get("status")) != ("J1.B5", "R2", "fail"):
+              fail("check r2-dnp finding %r" % (dnp_fail,))
+
+          audit_dnp = expect(1, ["audit", str(USB / "r2-dnp.json"), "--connector", "J1"])
+          if (audit_dnp.get("status"), audit_dnp.get("healthScore"), audit_dnp.get("summary", {}).get("fixableCount")) != ("fail", 75, 1):
+              fail("audit r2-dnp %r" % ((audit_dnp.get("status"), audit_dnp.get("healthScore"), audit_dnp.get("summary")),))
+          action = (audit_dnp.get("repairPlan") or {}).get("actions", [{}])[0]
+          if (action.get("actionId"), action.get("kind"), action.get("designator")) != ("FIX-001", "restore-variant-assembly", "R2"):
+              fail("audit repair action %r" % (action,))
+
+          faulty = expect(1, ["audit", str(POWER / "faulty.json")])
+          if (faulty.get("status"), faulty.get("healthScore")) != ("fail", 55):
+              fail("audit faulty %r" % ((faulty.get("status"), faulty.get("healthScore")),))
+
+          healthy = expect(0, ["audit", str(POWER / "healthy.json")])
+          if (healthy.get("status"), healthy.get("healthScore")) != ("pass", 100):
+              fail("audit healthy %r" % ((healthy.get("status"), healthy.get("healthScore")),))
+
+          plan = expect(0, ["plan", str(USB / "r2-dnp.json"), "--connector", "J1"])
+          if plan != audit_dnp.get("repairPlan"):
+              fail("plan output is not the audit repairPlan")
+          if plan.get("schema") != "pcb-doctor/repair-plan/v1" or plan.get("applicable") is not True:
+              fail("plan schema/applicable %r" % ((plan.get("schema"), plan.get("applicable")),))
+
+          diff = expect(0, ["diff", str(USB / "r2-dnp.json"), str(USB / "basis.json"), "--connector", "J1"])
+          if diff.get("schema") != "pcb-doctor/diff/v1":
+              fail("diff schema %r" % (diff.get("schema"),))
+          if diff.get("verifiedClean") is not True or diff.get("netlistUnchanged") is not True:
+              fail("diff flags %r" % ((diff.get("verifiedClean"), diff.get("netlistUnchanged")),))
+          if diff.get("scoreDelta") != 25 or diff.get("bomDiff") != {"added": ["R2"], "removed": [], "changed": []}:
+              fail("diff delta/bom %r" % ((diff.get("scoreDelta"), diff.get("bomDiff")),))
+
+          with tempfile.TemporaryDirectory(prefix="pcb-doctor-ci-") as folder:
+              folder_path = Path(folder)
+              faulty_out = folder_path / "faulty.html"
+              faulty_report = expect(0, ["report", str(POWER / "faulty.json"), "--out", str(faulty_out)])
+              if faulty_report != {"status": "pass", "reportStatus": "fail", "output": str(faulty_out)}:
+                  fail("faulty report payload %r" % (faulty_report,))
+              faulty_html = faulty_out.read_text(encoding="utf-8")
+              if "<html" not in faulty_html.lower() or "55" not in faulty_html:
+                  fail("faulty report html missing health marker")
+              faulty_again = folder_path / "faulty-again.html"
+              again = expect(0, ["report", str(POWER / "faulty.json"), "--out", str(faulty_again)])
+              if again.get("reportStatus") != "fail" or faulty_again.read_text(encoding="utf-8") != faulty_html:
+                  fail("faulty report html is not stable across output paths")
+
+              diff_path = folder_path / "diff.json"
+              diff_path.write_text(json.dumps(diff, ensure_ascii=False), encoding="utf-8")
+              closed_out = folder_path / "closed-loop.html"
+              closed = expect(0, [
+                  "report", str(USB / "basis.json"),
+                  "--diff", str(diff_path),
+                  "--connector", "J1",
+                  "--out", str(closed_out),
+              ])
+              if closed != {"status": "pass", "reportStatus": "pass", "output": str(closed_out)}:
+                  fail("closed-loop report payload %r" % (closed,))
+              closed_html = closed_out.read_text(encoding="utf-8")
+              if "75" not in closed_html or "100" not in closed_html:
+                  fail("closed-loop report html missing before/after scores")
+
+          print("check basis exit=0 status=pass")
+          print("check r2-dnp exit=1 status=fail pin=J1.B5 resistor=R2")
+          print("audit r2-dnp exit=1 healthScore=75 fixableCount=1")
+          print("audit faulty exit=1 healthScore=55")
+          print("audit healthy exit=0 healthScore=100")
+          print("plan exit=0 schema=pcb-doctor/repair-plan/v1 applicable=true action=FIX-001:R2")
+          print("diff exit=0 scoreDelta=25 verifiedClean=true netlistUnchanged=true bomAdded=R2")
+          print("report faulty exit=0 reportStatus=fail")
+          print("report closed-loop exit=0 reportStatus=pass")
+
+          sync_proj = ROOT / "examples" / "pcb-sync" / "project" / "PCB Sync Fixture.eprj3"
+          sync_ok = expect(0, ["pcb-sync", str(ROOT / "examples" / "pcb-sync" / "synced.json"), str(sync_proj)])
+          if (sync_ok.get("status"), sync_ok.get("healthScore")) != ("pass", 100):
+              fail("pcb-sync ok %r" % ((sync_ok.get("status"), sync_ok.get("healthScore")),))
+          sync_drift = expect(1, ["pcb-sync", str(ROOT / "examples" / "pcb-sync" / "drifted.json"), str(sync_proj)])
+          if (sync_drift.get("status"), sync_drift.get("healthScore")) != ("fail", 75):
+              fail("pcb-sync drifted %r" % ((sync_drift.get("status"), sync_drift.get("healthScore")),))
+
+          pack_ok = expect(0, ["pack-check", str(USB / "basis.json"), str(ROOT / "examples" / "pack-cpl" / "usbc-basis-utf16.csv")])
+          if (pack_ok.get("status"), pack_ok.get("healthScore")) != ("pass", 100):
+              fail("pack-check ok %r" % ((pack_ok.get("status"), pack_ok.get("healthScore")),))
+          pack_dnp = expect(1, ["pack-check", str(USB / "r2-dnp.json"), str(ROOT / "examples" / "pack-cpl" / "usbc-dnp-leaked.csv")])
+          if pack_dnp.get("status") != "fail":
+              fail("pack-check dnp %r" % (pack_dnp.get("status"),))
+
+          mcp_proc = subprocess.Popen(
+              [sys.executable, "-B", str(CLI), "mcp"],
+              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+              cwd=str(ROOT),
+          )
+          try:
+              mcp_proc.stdin.write((json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"}) + "\n").encode("utf-8"))
+              mcp_proc.stdin.flush()
+              first = mcp_proc.stdout.readline()
+              if not first or json.loads(first.decode("utf-8")) != {"jsonrpc": "2.0", "id": 1, "result": {}}:
+                  fail("live open-stdin mcp ping failed: %r" % (first,))
+              mcp_proc.stdin.close()
+              if mcp_proc.wait(timeout=10) != 0:
+                  fail("mcp exit code %s" % (mcp_proc.returncode,))
+          finally:
+              if mcp_proc.poll() is None:
+                  mcp_proc.kill()
+
+          print("pcb-sync & pack-check & mcp smoke ok")
+          print("smoke ok: repeated runs share exit codes and stdout")

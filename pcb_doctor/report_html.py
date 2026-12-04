@@ -48,6 +48,31 @@ EVIDENCE_FIELDS = (
     ("missingFromEffective", "目标 BOM 缺失"),
     ("addedToEffective", "目标 BOM 新增"),
     ("discrepancies", "网表/BOM 差异"),
+    ("schematicNet", "原理图网络"),
+    ("pcbNets", "PCB 焊盘网络"),
+    ("schematicFootprint", "原理图封装 UUID"),
+    ("pcbFootprint", "PCB 封装 UUID"),
+    ("duplicateDesignators", "PCB 重复位号"),
+    ("midX", "贴片中心 X"),
+    ("midY", "贴片中心 Y"),
+    ("layer", "贴片图层"),
+    ("rotation", "贴片旋转角 (°)"),
+    ("line", "坐标文件行号"),
+    ("bomFootprint", "BOM 封装"),
+    ("cplFootprint", "坐标表封装"),
+    ("cplRotation", "坐标表旋转角 (°)"),
+    ("pcbRotation", "PCB 旋转角 (°)"),
+    ("cplLayer", "坐标表图层"),
+    ("pcbLayer", "PCB 图层"),
+    ("delta", "角度偏差 (°)"),
+    ("duplicates", "重复位号"),
+    ("malformed", "格式异常行"),
+    ("designator", "位号"),
+    ("lines", "坐标行号"),
+    ("occurrences", "坐标明细"),
+    ("rowCount", "坐标总行数"),
+    ("encoding", "文件编码"),
+    ("unit", "坐标单位"),
 )
 
 __all__ = ["render_html_report"]
@@ -121,7 +146,7 @@ def build_view(report_data: dict, diff_data: dict | None) -> dict:
         "healthScore": score,
         "healthText": "—" if score is None else str(score),
         "tone": score_tone(score),
-        "band": band_text(score),
+        "band": band_text(score, status),
         "verdict": verdict_text(status),
         "gaugeCirc": GAUGE_CIRC_TEXT,
         "gaugeOffset": gauge_offset(score),
@@ -445,7 +470,7 @@ def render_overview(model: dict) -> str:
     summary = model["summary"]
     kpis = [
         ("critical", "严重阻断", summary["criticalFailures"], "需处理后方可放行"),
-        ("warning", "告警", summary["warnings"], "不阻断，但应复核"),
+        ("warning", "告警", summary["warnings"], "同样拦截，需复核"),
         ("pass", "通过", summary["passed"], "证据支持放行"),
         ("unknown", "无法判定", summary["unknown"], f"可自动修复 {summary['fixableCount']}"),
     ]
@@ -479,7 +504,7 @@ def render_overview(model: dict) -> str:
     {''.join(cards)}
   </div>
 </section>
-<p class="scale-note">90 分及以上为通过区间，60 至 89 分为复核区间，低于 60 分为阻断区间。</p>
+<p class="scale-note">90 分及以上且无未通过项为通过区间，60 至 89 分为复核区间，低于 60 分为阻断区间。</p>
 """
 
 
@@ -948,9 +973,13 @@ def score_tone(score) -> str:
     return "tone-bad"
 
 
-def band_text(score) -> str:
+def band_text(score, status: str = "") -> str:
     if score is None:
         return "未给出分数"
+    if status == "fail":
+        return "阻断区间" if score < 60 else "存在未通过项（需复核）"
+    if status == "unknown":
+        return "证据不足（拒绝放行）"
     if score >= 90:
         return "通过区间"
     if score >= 60:

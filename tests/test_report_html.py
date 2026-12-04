@@ -412,6 +412,17 @@ class ReportHtmlTests(unittest.TestCase):
                 self.assert_balanced(page)
                 self.assertIn(f'class="gauge-card {tone}"', page)
                 self.assertIn(f'data-health="{score}"', page)
+                self.assertIn('<p class="gauge-band">证据不足（拒绝放行）</p>', page)
+                self.assertNotIn('<p class="gauge-band">通过区间</p>', page)
+
+        fail_90 = render_html_report({"healthScore": 90, "status": "fail"})
+        self.assert_balanced(fail_90)
+        self.assertIn('<p class="gauge-band">存在未通过项（需复核）</p>', fail_90)
+        self.assertNotIn('<p class="gauge-band">通过区间</p>', fail_90)
+
+        pass_95 = render_html_report({"healthScore": 95, "status": "pass"})
+        self.assert_balanced(pass_95)
+        self.assertIn('<p class="gauge-band">通过区间</p>', pass_95)
 
     def test_xss_and_url_scheme(self):
         page = render_html_report(

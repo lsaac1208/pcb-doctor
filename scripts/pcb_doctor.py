@@ -59,8 +59,10 @@ def variant_omissions(project, capture, variant_id):
     for line in source.read_text(encoding="utf-8-sig").splitlines():
         if not line.strip():
             continue
-        outer, inner = line.rstrip("|").split("||", 1)
-        head, data = json.loads(outer), json.loads(inner)
+        outer, inner = line.split("||", 1)
+        inner = inner.removesuffix("|").strip()
+        head = json.loads(outer)
+        data = json.loads(inner) if inner else None
         if head["type"] == "DOCHEAD":
             key = (data["docType"], data["uuid"])
             if key in docs:
@@ -296,7 +298,25 @@ def main():
     approval.add_argument("--dry-run", action="store_true")
     restore.add_argument("--verify", action="store_true")
     restore.add_argument("--eda-cli", type=Path)
+
+    sync = commands.add_parser("pcb-sync", help="离线核验原理图证据与 .epcb2 PCB 焊盘网络同步")
+    sync.add_argument("evidence", type=Path)
+    sync.add_argument("project", type=Path)
+    sync.add_argument("--pcb", help="指定 PCB 名称（单板工程可省略）")
+
+    pack = commands.add_parser("pack-check", help="核验贴片坐标 CPL 与有效装配 BOM、网表及可选 PCB 放置")
+    pack.add_argument("evidence", type=Path)
+    pack.add_argument("cpl", type=Path)
+    pack.add_argument("--project", type=Path, help="可选 .eprj3 工程路径，用于核对旋转角与顶底层")
+    pack.add_argument("--pcb", help="可选 PCB 名称（与 --project 配合使用）")
+
+    commands.add_parser("mcp", help="启动零依赖 stdio MCP Server（JSON-RPC 2.0）")
     args = parser.parse_args()
+
+    if args.command == "mcp":
+        from pcb_doctor.mcp_server import main as mcp_main
+
+        return mcp_main()
 
     try:
         if args.command == "collect":
@@ -313,6 +333,19 @@ def main():
             from pcb_doctor.diff import compare
 
             result = compare(read_json(args.before), read_json(args.after), args.connector, args.ground)
+        elif args.command == "pcb-sync":
+            from pcb_doctor.pcb_sync import check_pcb_sync
+
+            result = check_pcb_sync(read_json(args.evidence), args.project, pcb_name=args.pcb)
+        elif args.command == "pack-check":
+            from pcb_doctor.pack_check import check_production_pack
+
+            pcb_data = None
+            if args.project:
+                from pcb_doctor.pcb_sync import inspect_project_pcb
+
+                pcb_data = inspect_project_pcb(args.project, pcb_name=args.pcb)
+            result = check_production_pack(read_json(args.evidence), args.cpl, pcb_data=pcb_data)
         else:
             from pcb_doctor.rules import REPORT_SCHEMA, audit
 
@@ -339,12 +372,18 @@ def main():
             else:
                 report = audit(data, args.connector, args.ground)
                 result = report["repairPlan"] if args.command == "plan" else report
-    except (EvidenceError, OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError, AttributeError) as error:
+    except (EvidenceError, OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError, AttributeError, IndexError) as error:
         status = "unknown"
         if args.command == "fix":
             status = "rejected" if args.approve else "dry-run"
         result = {"status": status, "message": str(error)}
-    print(json.dumps(result, ensure_ascii=False, indent=2))
+    payload = json.dumps(result, ensure_ascii=False, indent=2) + "\n"
+    if hasattr(sys.stdout, "buffer"):
+        sys.stdout.buffer.write(payload.encode("utf-8"))
+        sys.stdout.buffer.flush()
+    else:
+        sys.stdout.write(payload)
+        sys.stdout.flush()
     if args.command == "fix" and result.get("status") == "dry-run" and result.get("preconditionsPassed") is not True:
         return 2
     return {"pass": 0, "fail": 1, "unknown": 2, "rejected": 2}.get(result.get("status"), 0)

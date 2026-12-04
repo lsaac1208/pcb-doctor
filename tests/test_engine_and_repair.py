@@ -2,6 +2,7 @@ import contextlib
 import copy
 import io
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -357,3 +358,36 @@ class DiffAndCliTests(unittest.TestCase):
             self.assertEqual(out.read_text(), "<html>PCB Doctor</html>")
             self.assertEqual(received[0][0]["healthScore"], 100)
             self.assertEqual(received[0][1], diff)
+
+    def test_cli_pcb_sync_pack_check_and_mcp(self):
+        sync_proj = ROOT / "examples" / "pcb-sync" / "project" / "PCB Sync Fixture.eprj3"
+        ok_sync = run_cli("pcb-sync", ROOT / "examples" / "pcb-sync" / "synced.json", sync_proj)
+        self.assertEqual((ok_sync["status"], ok_sync["healthScore"]), ("pass", 100))
+        bad_sync = run_cli("pcb-sync", ROOT / "examples" / "pcb-sync" / "drifted.json", sync_proj, code=1)
+        self.assertEqual((bad_sync["status"], bad_sync["healthScore"]), ("fail", 75))
+        empty_sync = run_cli("pcb-sync", USB / "basis.json", SOURCE, code=2)
+        self.assertEqual(empty_sync["status"], "unknown")
+
+        ok_pack = run_cli("pack-check", USB / "basis.json", ROOT / "examples" / "pack-cpl" / "usbc-basis-utf16.csv")
+        self.assertEqual((ok_pack["status"], ok_pack["healthScore"]), ("pass", 100))
+        bad_pack = run_cli("pack-check", USB / "r2-dnp.json", ROOT / "examples" / "pack-cpl" / "usbc-dnp-leaked.csv", code=1)
+        self.assertEqual(bad_pack["status"], "fail")
+
+        mcp_in = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"}) + "\n"
+        mcp_run = subprocess.run(
+            [sys.executable, "-B", str(ROOT / "scripts" / "pcb_doctor.py"), "mcp"],
+            input=mcp_in, capture_output=True, text=True, cwd=ROOT.parent,
+        )
+        self.assertEqual(mcp_run.returncode, 0, mcp_run.stderr)
+        self.assertEqual(json.loads(mcp_run.stdout.strip()), {"jsonrpc": "2.0", "id": 1, "result": {}})
+
+        # Simulate Windows legacy CP1252 stdout encoding -> CLI must still emit valid UTF-8 JSON without UnicodeEncodeError
+        cp1252_env = {k: v for k, v in os.environ.items() if k not in ("PYTHONUTF8", "PYTHONIOENCODING")}
+        cp1252_env["PYTHONIOENCODING"] = "cp1252"
+        cp1252_run = subprocess.run(
+            [sys.executable, "-B", str(ROOT / "scripts" / "pcb_doctor.py"), "pack-check",
+             str(USB / "r2-dnp.json"), str(ROOT / "examples" / "pack-cpl" / "usbc-dnp-leaked.csv")],
+            capture_output=True, cwd=ROOT.parent, env=cp1252_env,
+        )
+        self.assertEqual(cp1252_run.returncode, 1, cp1252_run.stderr.decode("utf-8", "replace"))
+        self.assertEqual(json.loads(cp1252_run.stdout.decode("utf-8"))["status"], "fail")

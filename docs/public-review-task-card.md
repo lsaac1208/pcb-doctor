@@ -2,7 +2,7 @@
 
 本任务卡面向不熟悉源码的电子工程师与大众评委，目标是在 **10 分钟内独立验证**：**PCB Doctor 能否精准拦截首板上电/装配变体硬伤、在证据不可信时拒绝放行、在授权后安全修复隔离副本并输出离线可视化体检报告**。
 
-- **运行前提**：Python 3.9+（**零第三方包、无需联网、无需 API Key**）
+- **运行前提**：Python 3.9+（**零第三方包、无需联网、无需 API Key**；Windows 建议使用 **Git Bash** 直接运行下方命令，或在 PowerShell 中将 `python3` 替换为 `python`、`/tmp/` 替换为 `$env:TEMP\`、`$?` 替换为 `$LASTEXITCODE`）
 - **工作目录**：克隆后的仓库根目录
 - **配套验收表**：[立项申报书与可机测验收表](proposal-and-acceptance.md)
 
@@ -25,7 +25,7 @@
 在仓库根目录依次执行：
 
 ```sh
-# 1. 全套自动化验收测试（预期：Ran 30 tests ... OK）
+# 1. 全套自动化验收测试（预期全部测试 OK，无须安装任何第三方包）
 python3 -B -m unittest discover -s tests -v
 
 # 2. 案例 1：USB-C 故障变体多规则诊断（预期退出码 1，healthScore=75，定位 J1.B5 -> R2）

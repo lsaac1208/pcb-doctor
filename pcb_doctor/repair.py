@@ -80,7 +80,8 @@ def log_documents(raw):
         content = line.decode(encoding).strip()
         if not content:
             continue
-        outer, inner = content.removesuffix("|").split("||", 1)
+        outer, inner = content.split("||", 1)
+        inner = inner.removesuffix("|").strip()
         head = json.loads(outer, object_pairs_hook=unique_object)
         data = json.loads(inner, object_pairs_hook=unique_object) if inner else None
         kind = head["type"]

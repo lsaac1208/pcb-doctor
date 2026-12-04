@@ -1,0 +1,51 @@
+name: 案例投稿
+description: 提交真实故障案例，或可供回归的外部开源 .eprj3 测试工程。
+title: "[案例投稿] "
+labels: ["case-submission"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        面向硬件工程师收集 PCB Doctor 应拦截的真实故障，或可公开引用的外部 `.eprj3` 工程。工具当前覆盖 USB-C CC 下拉、电源去耦与耐压、BOM 与装配变体；原理图与 PCB 同步、贴片坐标 CPL 也欢迎作为后续样例投稿。
+
+        **请勿上传密钥、令牌，或未公开的公司私有工程。** 外部工程请给公开链接；不能公开的案例只写脱敏后的现象、位号和预期拦截点，不要附带原始工程、网表或 BOM 文件。
+  - type: dropdown
+    id: fault_type
+    attributes:
+      label: 故障类型
+      description: 选择最接近的一类。跨多类时选主要拦截点，并在故障现象里补上其余规则。
+      options:
+        - USB-C CC 下拉
+        - 电源去耦与耐压
+        - BOM 与装配变体
+        - 原理图与 PCB 同步
+        - 贴片坐标 CPL
+        - 其他
+    validations:
+      required: true
+  - type: textarea
+    id: project_link
+    attributes:
+      label: 开源工程链接或脱敏说明
+      description: 公开工程请给仓库、Release 或文件直链，并注明原理图名与装配变体。不能公开时，说明已脱敏的工程结构（接口、关键位号、变体名），不要粘贴私有文件内容。
+      placeholder: https://github.com/example/board （Schematic1，变体 DNP）
+    validations:
+      required: true
+  - type: textarea
+    id: symptom
+    attributes:
+      label: 故障现象与预期拦截点
+      description: 描述板上或交厂时的实际现象，以及你期望 PCB Doctor 在哪条规则、哪个位号上拦截（例如退出码 1 且 healthScore 下降，或证据不可信时退出码 2、status=unknown）。
+      placeholder: J1.B5 的 CC 下拉 R2 在变体中 DNP，首板单面不识别 5 V。预期 audit 退出码 1，并给出可修复计划。
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: 复现命令或证据说明
+      description: 粘贴在仓库根目录可运行的命令与退出码，或说明证据来自哪一次导出。请使用相对路径，不要包含本机绝对路径、许可证密钥或未脱敏日志。
+      placeholder: |
+        python scripts/pcb_doctor.py audit examples/usb-c-cc/r2-dnp.json --connector J1
+        exit=1 healthScore=75
+    validations:
+      required: true

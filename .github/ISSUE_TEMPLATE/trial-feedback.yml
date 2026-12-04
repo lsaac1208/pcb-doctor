@@ -1,0 +1,76 @@
+name: 试用反馈
+description: 按大众评审 10 分钟任务卡提交实测退出码、耗时和改进建议。
+title: "[试用反馈] "
+labels: ["trial-feedback"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请按 [大众评审 10 分钟任务卡](https://github.com/lsaac1208/pcb-doctor/blob/main/docs/public-review-task-card.md) 在仓库根目录完成任务 1 与任务 2（约 6 分钟，无需嘉立创 EDA）。任务 3 需要嘉立创 EDA 专业版桌面客户端（约 4 分钟）；未安装可跳过，并在下方写明。
+
+        **请勿上传密钥、令牌、Cookie，或未公开的公司私有工程**（含未脱敏的 `.eprj3`、网表、BOM、截图与日志）。只填写退出码、健康分和可公开的现象描述。
+
+        配套说明：[立项申报与验收表](https://github.com/lsaac1208/pcb-doctor/blob/main/docs/proposal-and-acceptance.md)。
+  - type: input
+    id: os_python
+    attributes:
+      label: 操作系统 & Python 版本
+      description: 运行 `python --version` 或 `python3 --version` 后填写操作系统与版本号。无需安装第三方包。
+      placeholder: macOS 15 / Python 3.12.6
+    validations:
+      required: true
+  - type: input
+    id: commit
+    attributes:
+      label: 仓库提交哈希
+      description: 在仓库根目录运行 `git rev-parse --short HEAD`，粘贴完整短哈希。
+      placeholder: abc1234
+    validations:
+      required: true
+  - type: input
+    id: eda_client
+    attributes:
+      label: 嘉立创 EDA 客户端状态（未安装 / 版本号）
+      description: 未安装填“未安装”（任务 3 可跳过）。已安装则填写桌面客户端版本号，例如 4.1.105 或 4.1.117。非默认路径时请一并注明。
+      placeholder: 未安装
+    validations:
+      required: true
+  - type: textarea
+    id: time_compare
+    attributes:
+      label: 总耗时与手工对照评价
+      description: |
+        请写明任务 1 + 任务 2 的总耗时（分钟）、任务 3 的耗时或“跳过”，以及相对手工逐项核对（基线约 18–25 分钟）的实用价值评价。
+      placeholder: |
+        任务 1 + 任务 2：6 分钟
+        任务 3：跳过
+        相对手工核对：能在无 EDA 时定位变体 DNP，实用。
+    validations:
+      required: true
+  - type: textarea
+    id: exit_codes
+    attributes:
+      label: 任务 1/2/3 退出码与 unittest 结果
+      description: |
+        请粘贴实测结果，不要只写“通过”。Windows 建议使用 Git Bash 运行任务卡命令（或在 PowerShell 中将 `/tmp/...` 换为 `$env:TEMP\...`）。建议包含：
+        - `python -B -m unittest discover -s tests -v` 的测试总数与通过情况（无需硬背数量，以仓库最新单测全部 OK 为准）
+        - 任务 1 退出码：usbc-audit、power-audit、spoofed-bom（预期 1 / 1 / 2）
+        - 任务 1 离线 HTML 是否能打开、筛选和搜索
+        - 任务 2 退出码：dry-run、approve-fix、replay-reject（预期 0 / 0 / 2），以及 sourceUnchanged
+        - 任务 3：live-verify 退出码，或写“未安装客户端，任务 3 跳过”
+      placeholder: |
+        unittest: Ran XX tests in 0.8s OK
+        任务 1: usbc-audit=1 power-audit=1 spoofed-bom=2
+        任务 1 HTML: 是
+        任务 2: dry-run=0 approve-fix=0 replay-reject=2 sourceUnchanged=是
+        任务 3: 跳过
+    validations:
+      required: true
+  - type: textarea
+    id: suggestions
+    attributes:
+      label: 发现的问题或改进建议
+      description: 写下卡住或文档不够清楚的地方，以及希望下一步增加的检查规则或真实板卡样例。没有问题也请写“无”，方便确认这不是漏填。
+      placeholder: 无。希望补充一则外部开源工程的试跑记录。
+    validations:
+      required: true
