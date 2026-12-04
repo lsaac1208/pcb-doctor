@@ -131,25 +131,26 @@ class CollectCplTests(unittest.TestCase):
         self.assertFalse((self.source_dir / "new").exists())
 
     def test_rejects_existing_and_dangling_output_symlinks(self):
-        linked = self.root / "linked.csv"
-        target = self.root / "target.csv"
         for existing in (True, False):
+            linked = self.root / f"linked-{existing}.csv"
+            target = self.root / f"target-{existing}.csv"
             with self.subTest(existing=existing), patch.object(cli, "eda_call") as eda:
                 if existing:
                     target.write_bytes(b"existing")
-                else:
-                    target.unlink()
                 linked.symlink_to(target)
-                code, result = self.run_collect("--cpl-out", linked)
-                self.assertEqual((code, result["status"]), (2, "unknown"))
-                self.assertIn("符号链接", result["message"])
-                self.assertEqual(linked.readlink(), target)
-                if existing:
-                    self.assertEqual(target.read_bytes(), b"existing")
-                else:
-                    self.assertFalse(target.exists())
-                eda.assert_not_called()
-                linked.unlink()
+                try:
+                    code, result = self.run_collect("--cpl-out", linked)
+                    self.assertEqual((code, result["status"]), (2, "unknown"))
+                    self.assertIn("符号链接", result["message"])
+                    raw_link = str(linked.readlink()).removeprefix("\\\\?\\").removeprefix("//?/")
+                    self.assertEqual(Path(raw_link), target)
+                    if existing:
+                        self.assertEqual(target.read_bytes(), b"existing")
+                    else:
+                        self.assertFalse(target.exists())
+                    eda.assert_not_called()
+                finally:
+                    linked.unlink(missing_ok=True)
 
     def test_invalid_bom_blocks_cpl_export_before_output_creation(self):
         self.raw["basisBom"] = ""
