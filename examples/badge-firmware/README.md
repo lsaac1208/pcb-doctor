@@ -14,7 +14,23 @@ U2 和 U3 的 A0–A2 是复用的 ROW 输出，对应焊盘 23–25。Holtek �
 
 ## 一键复现
 
-在仓库根目录运行以下命令。命令会打印每个案例的结论和异常检查项，并将单页 HTML 报告写入新建的临时目录。
+在仓库根目录直接调用 CLI（纯标准库、零第三方依赖）：
+
+```sh
+# 1. 正常固件清单 -> pass / 100（退出码 0），并生成离线 HTML 报告
+python3 -B -m pcb_doctor firmware-easyeda examples/badge-firmware/badge-snapshot.json \
+  examples/badge-firmware/manifest-healthy.json --html-out /tmp/badge-fw-healthy.html
+
+# 2. U2 错填 I²C 地址 -> fail / 75（退出码 1，命中 FW-EEDA-ADDR-U2）
+python3 -B -m pcb_doctor firmware-easyeda examples/badge-firmware/badge-snapshot.json \
+  examples/badge-firmware/manifest-wrong-addr.json
+
+# 3. 把 SPI 接线的 U5 误配为 I²C -> fail / 10（退出码 1，命中 FW-EEDA-MODE-U5 / BUS）
+python3 -B -m pcb_doctor firmware-easyeda examples/badge-firmware/badge-snapshot.json \
+  examples/badge-firmware/manifest-wrong-bus.json
+```
+
+或用 Python API 一次性批量生成 3 份离线 HTML 报告：
 
 ```sh
 python3 -B - <<'PY'

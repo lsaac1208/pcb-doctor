@@ -166,7 +166,7 @@ python3 -B scripts/demo_mcp_client.py --framing content-length --json >/tmp/pcb-
 echo "demo-json exit=$?"
 ```
 
-本次两条退出码都是 `0`。文本模式会打印 10 个工具（含 `pcb_doctor_firmware_check`）、`J1.B5 → R2`、PCB 网络漂移（原理图 `GND`，PCB `CC2`）和贴片坐标 `DNP 泄漏 R2`。三道门禁的状态都是 `fail`，健康度是 `75`、`75`、`50`。这是门禁结论，不是客户端崩溃。`initialize` 横幅里的服务版本仍来自 `pcb_doctor/mcp_server.py` 的 `SERVER_INFO`；发行版本以 `pyproject.toml` 的 `0.6.0` 为准。
+本次两条退出码都是 `0`。文本模式会打印 11 个工具（含 `pcb_doctor_firmware_easyeda` 与 `pcb_doctor_firmware_check`）、`J1.B5 → R2`、PCB 网络漂移（原理图 `GND`，PCB `CC2`）和贴片坐标 `DNP 泄漏 R2`。三道门禁的状态都是 `fail`，健康度是 `75`、`75`、`50`。这是门禁结论，不是客户端崩溃。`initialize` 横幅返回 `pcb-doctor 0.6.0`。
 
 任务 3（`collect` 与 `fix --approve --verify`）本次没有跑。本机有没有开着嘉立创 EDA、退出码是不是 `0`，都不要根据任务 1 和 2 来推测。未安装客户端的试用者按任务卡跳过即可。
 
