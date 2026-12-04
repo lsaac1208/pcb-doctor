@@ -2,13 +2,35 @@
 
 [![CI](https://github.com/lsaac1208/pcb-doctor/actions/workflows/ci.yml/badge.svg)](https://github.com/lsaac1208/pcb-doctor/actions/workflows/ci.yml)
 
-**PCB Doctor** 是一款面向嘉立创 EDA 专业版（`.eprj3`）的确定性工程验收、受控修复与投板总检工具，覆盖 **11 大类确定性规则**（USB-C CC、电源去耦、I²C 上拉、晶振负载、MCU 复位、LED 限流、BOM 追溯、变体差集、离线 `.epcb2` PCB 焊盘网络同步、UTF-16LE 贴片坐标 CPL 与 Gerber ZIP 归档完整度），支持 **隔离 `.evar` 修复 + 隔离 CPL 清洗 + 一键 `pre-order` 单页离线 HTML 仪表盘**，并同时提供 **CLI（`python3 -m pcb_doctor` / `pyproject.toml`）、零依赖 stdio MCP Server（9 工具）+ Agent `SKILL.md` 与嘉立创 EDA 原生 `.eext` 扩展包**。
+**PCB Doctor 帮助工程师在发单前回答两个问题：手里这份 BOM 和贴片坐标符合哪个装配版本？按这个版本生产，设计中承诺的功能条件还成立吗？** 它读取嘉立创专业版工程与变体导出，逐项给出位号、引脚和文件差异。CLI 与 MCP 可在本地复跑同一份验收。EDA 扩展提供原理图快速体检。
 
 - **参赛赛道**：工具生态赛道（确定性规则内核 + 隔离副本受控修复 + 一键投板总检 HTML + 零依赖 MCP/Skill + 嘉立创 `.eext` 插件生态）
 - **运行依赖**：仅需 **Python 3.9+**（零第三方依赖、Linux / macOS / Windows 离线即跑，支持 `pip install .` / `python3 -m pcb_doctor`）；实时取证与写后重采需本机安装嘉立创 EDA 专业版桌面客户端（已实测 macOS `4.1.105`）
 - **统一参赛话题**：`#嘉立创EDA AI生态热身赛`（同步保留灵感库完整短语：`#嘉立创EDA CLI API AI硬件开发工具生态热身赛`）
 
 ---
+
+## 复现一次混用装配文件的订单
+
+这块 USB-C 板有两个装配版本。基础版需要 R2，故障演示变体 R2-DNP 将 R2 标为不装。以下命令选择基础版作为生产目标，却交给工具一份 R2-DNP 的 BOM 和一份基础版贴片坐标。可从仓库根目录运行，无需 EDA 客户端。
+
+```sh
+cd examples/demo-board
+python3 -B ../../scripts/pcb_doctor.py pre-order basis.json \
+  --bom bom-r2-dnp.csv --cpl cpl-basis-utf16.csv \
+  --compare-variant r2-dnp.json --intent reversible-usbc.intent.json \
+  --html-out /tmp/pcb-doctor-order.html
+```
+
+预期退出码为 1，报告的 `orderTrace.classification` 为 `mixed`。发单 BOM 的物料与 R2-DNP 相符，坐标表的装配位号与 Basis 相符。Basis 满足双路 CC 下拉要求，R2-DNP 的 J1.B5 检查失败。把上面命令的 BOM 换成 `bom-basis.csv`，同一组候选和场景下返回 `target`，退出码为 0。HTML 中可展开每个候选的判定依据。
+
+- `--bom` 接收嘉立创英文列的实际发单 CSV/TSV，支持 UTF-8 与带 BOM 的 UTF-16。核验位号、数量和四项物料字段。安装组合或来源无法确认时返回 `unknown`。
+- `--compare-variant` 可重复，候选必须来自同一版网表、原理图与基础 BOM。结论表示文件内容与给定候选相符。多个候选内容相同时保留歧义。实际导出者、时间与 Gerber 版本归属需要其他证据。
+- `--intent` 指定场景名称、必须装配的位号 `mustFit`、必须留空的位号 `mustOmit`、必须通过的审查项 `requiredChecks`。报告逐项列出依据，场景约束冲突可阻止本次总检给出的修复计划。单独运行旧版 `plan` 命令只处理其输入的快照。
+- `--reference-cpl` 接收独立保存的、同一版设计和坐标系的已批准导出，比较共有位号的中心 X/Y，单位统一为 mm。全板一致平移要求确认原点。未提供参考时，报告标明中心位移尚未核验。几何结论与装配版本分别呈现。
+- Agent 可在原有 `pcb_doctor_pre_order` 工具上传入 `bom_path`、`cpl_path`、`compare_variants`、`intent_path` 和 `reference_cpl`。文件 SHA-256 记录在 `orderFiles`。
+
+研究依据、产品边界与下一阶段的验收问题见[产品研究](docs/product-frontier-research.md)。
 
 ## 与现有官方工具的清晰边界
 
@@ -26,10 +48,10 @@ git clone https://github.com/lsaac1208/pcb-doctor.git
 cd pcb-doctor
 ```
 
-仓库包含真实导出、真实日志摘录与人工建模三类离线测试数据：**双变体实物验证小板**（[`examples/demo-board/`](examples/demo-board/README.md)，原创 2 层 `40.64 × 25.4 mm` USB-C + 3.3V LDO 双指示灯工程，`SCH DRC / PCB DRC` 均 0 违规，含嘉立创 EDA `4.1.105` **真实导出**的 `.enet` 2.0.0、双变体 BOM、UTF-16LE 贴片坐标与 15 件套 Gerber）及 **USB-C 最小夹具**（`examples/usb-c-cc/`，同样为真机真实导出）；**PCB 焊盘同步案例**（`examples/pcb-sync/`）中的 `.epcb2` 为自真实 4 层工程摘录的合法 PCB 记录，配套 `synced.json` / `drifted.json` 为离线建模快照；**MCU + LDO 电源树**（`examples/power-mcu/`）与**贴片坐标 CPL**（`examples/pack-cpl/`，含嘉立创真实格式 UTF-16LE BOM + TAB）为按官方格式规范构建的离线夹具。无嘉立创 EDA 客户端即可直接运行全套诊断、PCB 同步、生产包门禁、一键 `pre-order` 总检、MCP 服务、`.eext` 扩展打包与 **141 项**自动化单元测试：
+仓库包含真实导出、真实日志摘录与人工建模三类离线测试数据：**双变体实物验证小板**（[`examples/demo-board/`](examples/demo-board/README.md)，原创 2 层 `40.64 × 25.4 mm` USB-C + 3.3V LDO 双指示灯工程，`SCH DRC / PCB DRC` 均 0 违规，含嘉立创 EDA `4.1.105` **真实导出**的 `.enet` 2.0.0、双变体 BOM、UTF-16LE 贴片坐标与 15 件套 Gerber）及 **USB-C 最小夹具**（`examples/usb-c-cc/`，同样为真机真实导出）；**PCB 焊盘同步案例**（`examples/pcb-sync/`）中的 `.epcb2` 为自真实 4 层工程摘录的合法 PCB 记录，配套 `synced.json` / `drifted.json` 为离线建模快照；**MCU + LDO 电源树**（`examples/power-mcu/`）与**贴片坐标 CPL**（`examples/pack-cpl/`，含嘉立创真实格式 UTF-16LE BOM + TAB）为按官方格式规范构建的离线夹具。无嘉立创 EDA 客户端即可直接运行全套诊断、PCB 同步、生产包门禁、一键 `pre-order` 总检、MCP 服务、`.eext` 扩展打包与自动化测试：
 
 ```sh
-# 1. 运行全部自动化验收测试（141 项：11 类确定性规则 + 隔离 .evar/.cpl 修复 + 离线 PCB/CPL/Gerber 门禁 + 模拟 EDA `--cpl-out` + MCP 9 工具与演示客户端 + `.eext` 扩展打包 + 双变体演示板 + HTML 安全）
+# 1. 运行全部自动化验收测试（11 类确定性规则 + 隔离 .evar/.cpl 修复 + 离线 PCB/CPL/Gerber 门禁 + 模拟 EDA `--cpl-out` + MCP 9 工具与演示客户端 + `.eext` 扩展打包 + 双变体演示板 + HTML 安全）
 python3 -B -m unittest discover -s tests -v
 
 # 2. 案例 1（原创真工程 USB-C CC 装配变体）：正常通过 vs 故障拦截

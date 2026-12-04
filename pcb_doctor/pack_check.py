@@ -148,8 +148,6 @@ def parse_cpl_bytes(raw: bytes) -> dict:
 
 def check_production_pack(evidence: dict, cpl_path: Path, *, pcb_data: dict | None = None) -> dict:
     """Cross-check a CPL file against assembly evidence and optional PCB placement."""
-    source = evidence if isinstance(evidence, dict) else {}
-    report = _blank_report(source)
     path = Path(cpl_path)
     try:
         parsed = parse_cpl_file(path)
@@ -157,6 +155,13 @@ def check_production_pack(evidence: dict, cpl_path: Path, *, pcb_data: dict | No
     except EvidenceError as exc:
         parsed = None
         cpl_error = str(exc)
+    return check_parsed_pack(evidence, parsed, path, cpl_error=cpl_error, pcb_data=pcb_data)
+
+
+def check_parsed_pack(evidence, parsed, path, *, cpl_error="", pcb_data=None):
+    """Check one captured set of CPL bytes against an assembly variant."""
+    source = evidence if isinstance(evidence, dict) else {}
+    report = _blank_report(source)
     report["cplSummary"] = _cpl_summary(parsed, path)
     assembly = _load_assembly(source)
     checks = []

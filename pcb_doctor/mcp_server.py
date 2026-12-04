@@ -171,6 +171,11 @@ TOOL_DEFINITIONS = [
         "返回统一 pcb-doctor/report/v2 报告（含 stages 分项）。",
         {
             "evidence_path": _string_prop("pcb-doctor/easyeda-assembly/v1 证据 JSON 路径。"),
+            "bom_path": _string_prop("实际准备发单的嘉立创 BOM 文件路径。"),
+            "reference_cpl": _string_prop("独立保存、同版同坐标系的参考 CPL。"),
+            "compare_variants": {"type": "array", "items": {"type": "string", "minLength": 1},
+                                 "description": "同一设计的其他变体快照路径，配合 bom_path 和 cpl_path。"},
+            "intent_path": _string_prop("可选装配和功能意图 JSON。"),
             "project_path": _string_prop("可选 .eprj3 工程路径。"),
             "cpl_path": _string_prop("可选贴片坐标 CPL 文件路径。"),
             "gerber_path": _string_prop("可选 Gerber ZIP 归档路径。"),
@@ -278,6 +283,9 @@ def _normalize_arguments(schema, arguments):
                 normalized[key] = prop["default"]
             continue
         value = arguments[key]
+        if prop.get("type") == "array" and (not isinstance(value, list) or
+                any(not isinstance(v, str) or not v.strip() for v in value)):
+            raise _InvalidParams(f"参数 {key} 必须为非空路径字符串组成的数组")
         if prop.get("type") == "string" and not isinstance(value, str):
             raise _InvalidParams(f"参数 {key} 必须是字符串")
         if isinstance(value, str):
@@ -404,6 +412,14 @@ def _tool_pre_order(arguments):
     project = Path(arguments["project_path"]).expanduser() if arguments.get("project_path") else None
     cpl = Path(arguments["cpl_path"]).expanduser() if arguments.get("cpl_path") else None
     gerber = Path(arguments["gerber_path"]).expanduser() if arguments.get("gerber_path") else None
+    extra = {}
+    for argument in ("bom_path", "reference_cpl"):
+        if arguments.get(argument):
+            extra[argument] = Path(arguments[argument]).expanduser()
+    if "compare_variants" in arguments:
+        extra["compare_variants"] = [_read_json(p, "候选变体") for p in arguments["compare_variants"]]
+    if arguments.get("intent_path"):
+        extra["intent"] = _read_json(arguments["intent_path"], "装配意图")
     return _callable(preorder, preorder_name, "run_preorder")(
         evidence,
         project_path=project,
@@ -412,6 +428,7 @@ def _tool_pre_order(arguments):
         connector=arguments.get("connector"),
         ground=arguments.get("ground", "GND"),
         pcb_name=arguments.get("pcb_name"),
+        **extra,
     )
 
 

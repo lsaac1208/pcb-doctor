@@ -80,11 +80,11 @@ def _row_lines(raw):
     return lines
 
 
-def _expected(evidence):
+def expected_assembly(evidence):
     if not isinstance(evidence, dict) or evidence.get("schema") != SCHEMA:
         raise EvidenceError("缺少或不支持的 EasyEDA 装配证据 schema。")
     source = evidence.get("bomSource", "")
-    if not isinstance(source, str) or "expected" in source.casefold():
+    if source not in ("easyeda-basis", "easyeda-scratch-project"):
         raise EvidenceError("目标 BOM 来源无效，需提供当前变体的实际导出记录。")
     variant = evidence.get("variant")
     if not isinstance(variant, dict) or not all(
@@ -103,6 +103,8 @@ def _expected(evidence):
     assembly = _load_assembly(evidence)
     if not assembly["consistent"]:
         raise EvidenceError(assembly["message"])
+    if source == "easyeda-basis" and assembly["omitted"]:
+        raise EvidenceError("基础装配的导出记录不能证明变体漏装。")
     expected = assembly["effective"]
     basis = assembly["basis"]
     components = indexed_components(netlist)
@@ -122,7 +124,7 @@ def _expected(evidence):
 def check_order_bom(evidence: dict, payload: bytes) -> dict:
     """Return pass/fail for a comparable order file, unknown for unusable inputs."""
     try:
-        expected = _expected(evidence)
+        expected = expected_assembly(evidence)
     except (EvidenceError, KeyError, TypeError, AttributeError, ValueError, csv.Error) as exc:
         return {"status": "unknown", "checks": [_check("EVIDENCE", "unknown", str(exc), {"source": "evidence"})]}
 

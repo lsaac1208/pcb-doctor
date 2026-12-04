@@ -383,6 +383,11 @@ def main():
     preorder.add_argument("evidence", type=Path)
     preorder.add_argument("--project", type=Path, help="可选 .eprj3 工程路径（启用 PCB 同步与 CPL 角度/图层校验）")
     preorder.add_argument("--cpl", type=Path, help="可选贴片坐标 CPL 路径")
+    preorder.add_argument("--bom", type=Path, help="实际准备发单的嘉立创 BOM 文件")
+    preorder.add_argument("--compare-variant", type=Path, action="append", default=[],
+                          help="同版设计的另一份变体快照，可重复；与实际 BOM、CPL 对照")
+    preorder.add_argument("--reference-cpl", type=Path, help="独立保存、同版同坐标系的已批准 CPL，用于复核中心坐标")
+    preorder.add_argument("--intent", type=Path, help="装配和功能意图 JSON（pcb-doctor/order-intent/v1）")
     preorder.add_argument("--gerber", type=Path, help="可选 Gerber ZIP 归档路径")
     preorder.add_argument("--connector")
     preorder.add_argument("--ground", default="GND")
@@ -441,7 +446,11 @@ def main():
         elif args.command == "pre-order":
             from pcb_doctor.preorder import atomic_write_bytes, run_preorder, validate_output_path
 
-            protected = [p for p in (args.evidence, args.cpl, args.gerber, args.project) if p is not None]
+            protected = [p for p in (args.evidence, args.cpl, args.gerber, args.project, args.bom,
+                                     args.reference_cpl, args.intent, *args.compare_variant) if p is not None]
+            intent = read_json(args.intent) if args.intent else None
+            if args.intent and not isinstance(intent, dict):
+                raise EvidenceError("场景文件的 JSON 根节点必须是对象。")
             if args.html_out is not None:
                 _, guard = validate_output_path(
                     args.html_out, protected_paths=protected, project_path=args.project,
@@ -456,6 +465,10 @@ def main():
                 connector=args.connector,
                 ground=args.ground,
                 pcb_name=args.pcb,
+                bom_path=args.bom,
+                reference_cpl=args.reference_cpl,
+                compare_variants=[read_json(p) for p in args.compare_variant],
+                intent=intent,
             )
             if args.html_out is not None:
                 from pcb_doctor.report_html import render_html_report

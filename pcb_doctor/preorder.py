@@ -16,7 +16,10 @@ import zipfile
 from pathlib import Path
 
 from . import EvidenceError, bom_items
-from .pack_check import check_production_pack, parse_cpl_bytes
+from .order_bom import check_order_bom
+from .order_trace import evaluate_intent, trace_order, validate_intent
+from .pack_check import check_parsed_pack, check_production_pack, parse_cpl_bytes
+from .placement_compare import compare_placement_centers
 from .pcb_sync import check_pcb_sync, inspect_project_pcb
 from .rules import audit
 
@@ -213,10 +216,18 @@ def clean_cpl(evidence, cpl_path, out_path, *, approve=False, project_path=None,
 
 
 def run_preorder(evidence, *, project_path=None, cpl_path=None, gerber_path=None,
-                 connector=None, ground="GND", pcb_name=None) -> dict:
+                 connector=None, ground="GND", pcb_name=None, bom_path=None,
+                 compare_variants=(), reference_cpl=None, intent=None) -> dict:
     """Run audit plus the optional sync, CPL, and Gerber stages as one report."""
     stages = {}
     checks = []
+    files = {}
+    if intent is not None:
+        validate_intent(intent)
+    if compare_variants and (bom_path is None or cpl_path is None):
+        raise EvidenceError("变体对照需要实际发单 BOM 与实际贴片坐标。")
+    if reference_cpl is not None and cpl_path is None:
+        raise EvidenceError("参考坐标需要与实际贴片坐标配对。")
     audit_report = audit(evidence, connector=connector, ground=ground)
     stages["audit"] = _stage_view(audit_report)
     checks.extend(audit_report.get("checks") or [])
@@ -229,10 +240,15 @@ def run_preorder(evidence, *, project_path=None, cpl_path=None, gerber_path=None
         checks.extend(sync_report.get("checks") or [])
         pcb_data, inspect_error = _load_pcb(project_path, pcb_name)
 
+    if bom_path is not None:
+        bom_payload = _capture_order_file(bom_path, files, "bom")
+        bom_report = check_order_bom(evidence, bom_payload)
+        stages["order-bom"] = _stage_view(_with_checks(bom_report, bom_report["checks"]))
+        checks.extend(bom_report["checks"])
+
     if cpl_path is not None:
-        pack_report = check_production_pack(
-            evidence if isinstance(evidence, dict) else {}, cpl_path, pcb_data=pcb_data,
-        )
+        parsed, parse_error = _capture_cpl(cpl_path, files, "cpl")
+        pack_report = check_parsed_pack(evidence, parsed, cpl_path, cpl_error=parse_error, pcb_data=pcb_data)
         pack_checks = list(pack_report.get("checks") or [])
         if inspect_error:
             pack_checks.append(_inspect_check(inspect_error))
@@ -240,15 +256,57 @@ def run_preorder(evidence, *, project_path=None, cpl_path=None, gerber_path=None
         stages["pack-check"] = _stage_view(pack_report)
         checks.extend(pack_report.get("checks") or [])
 
+    if reference_cpl is not None:
+        if Path(cpl_path).exists() and Path(reference_cpl).exists() and Path(cpl_path).samefile(reference_cpl):
+            raise EvidenceError("出货与参考坐标指向同一文件。请选择独立保存的基准导出。")
+        reference, reference_error = _capture_cpl(reference_cpl, files, "referenceCpl")
+        geometry = compare_placement_centers(parsed, reference)
+        if parse_error or reference_error:
+            geometry["checks"][0]["message"] = parse_error or reference_error
+        uncovered = geometry["coverage"]["extraInActual"]
+        if uncovered:
+            geometry["checks"].append(_decision_check(
+                "CPL-COVERAGE", "发单坐标的基准覆盖", "unknown",
+                "这些出货位号缺少参考中心坐标：" + "、".join(uncovered), {"uncovered": uncovered}))
+        stages["placement-centers"] = _stage_view(_with_checks(geometry, geometry["checks"]))
+        stages["placement-centers"]["coverage"] = geometry["coverage"]
+        checks.extend(geometry["checks"])
+
     if gerber_path is not None:
         gerber_report = check_gerber_archive(gerber_path)
         stages["gerber"] = _stage_view(gerber_report)
         checks.extend(gerber_report.get("checks") or [])
 
+    report = _identity(audit_report)
+    repair_plan = audit_report["repairPlan"]
+    if intent is not None:
+        design_intent = evaluate_intent(intent, evidence, audit_report)
+        protected = set(intent.get("mustOmit", []))
+        blocked = [action for action in repair_plan["actions"] if action["designator"] in protected]
+        if blocked or (design_intent["status"] == "unknown" and repair_plan["actions"]):
+            # A plan is applied as a unit. Preserve the alternatives for explanation only.
+            design_intent["blockedRepairs"] = blocked or repair_plan["actions"]
+            repair_plan = dict(repair_plan, applicable=False, actions=[])
+            checks = [dict(item, fixable=False, fixHint="请先解决场景约束，再重新生成修复计划。")
+                      if item.get("fixable") else item for item in checks]
+        report["intent"] = design_intent
+        conflicts = [item["key"] for item in design_intent["requirements"] if item["status"] != "pass"]
+        message = "场景要求全部满足。" if not conflicts else "需复核的场景要求：" + "、".join(conflicts)
+        checks.append(_decision_check("INTENT", intent["name"], design_intent["status"], message,
+                                      {"requirements": design_intent["requirements"]}))
+    if compare_variants:
+        trace = trace_order(evidence, compare_variants, bom_payload=bom_payload, parsed_cpl=parsed,
+                            target_design=audit_report, target_bom=bom_report,
+                            connector=connector, ground=ground, intent=intent)
+        report["orderTrace"] = trace
+        # File mismatches already have per-ref findings. Score the trace only if it
+        # contributes a distinct result (e.g. ambiguous sibling variants).
+        if trace["status"] not in {bom_report["status"], pack_report["status"]}:
+            checks.append(_decision_check("TRACE", "订单变体对照", trace["status"], trace["message"],
+                                          {"classification": trace["classification"]}))
     unique = _unique_checks(checks)
     check_status, score, summary = _score(unique)
     stage_status = _strictest(item["status"] for item in stages.values())
-    report = _identity(audit_report)
     report.update(
         schema=PREORDER_SCHEMA,
         status=_strictest((stage_status, check_status)),
@@ -256,9 +314,37 @@ def run_preorder(evidence, *, project_path=None, cpl_path=None, gerber_path=None
         summary=summary,
         checks=unique,
         stages=stages,
-        repairPlan=audit_report.get("repairPlan"),
+        repairPlan=repair_plan,
     )
+    report["orderFiles"] = files
     return report
+
+
+def _decision_check(kind, title, status, message, evidence):
+    return {"id": f"ORDER-{kind}", "ruleId": f"R-ORDER-{kind}", "title": title, "status": status,
+            "severity": "critical", "category": "order-review", "message": message, "evidence": evidence,
+            "target": {}, "standardRef": "用户提供的场景要求和同版工程候选快照",
+            "fixable": False, "fixHint": ""}
+
+
+def _capture_order_file(path, files, role):
+    receipt = {"path": str(path)}
+    files[role] = receipt
+    try:
+        data = Path(path).read_bytes()
+    except OSError as exc:
+        receipt["error"] = str(exc)
+        return b""
+    receipt.update(sha256=hashlib.sha256(data).hexdigest(), bytes=len(data))
+    return data
+
+
+def _capture_cpl(path, files, role):
+    data = _capture_order_file(path, files, role)
+    try:
+        return parse_cpl_bytes(data), ""
+    except EvidenceError as exc:
+        return None, files[role].get("error", str(exc))
 
 
 def _gerber_report(checks: list[dict], path: Path | None = None) -> dict:

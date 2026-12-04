@@ -1,0 +1,6 @@
+{
+  "schema": "pcb-doctor/order-intent/v1",
+  "name": "USB-C 受电版的两路 CC 下拉均须装配",
+  "mustFit": ["R1", "R2"],
+  "requiredChecks": ["USBC-CC-A5", "USBC-CC-B5"]
+}

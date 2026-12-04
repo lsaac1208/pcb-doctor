@@ -114,6 +114,7 @@ def render_html_report(report_data: dict, diff_data: dict | None = None) -> str:
         render_header(model),
         "<main>\n",
         render_overview(model),
+        render_order_scope(report_data),
         render_diff(model),
         render_checks(model),
         render_repair(model),
@@ -520,6 +521,64 @@ def render_overview(model: dict) -> str:
 </section>
 <p class="scale-note">90 分及以上且无未通过项为通过区间，60 至 89 分为复核区间，低于 60 分为阻断区间。</p>
 """
+
+
+def render_order_scope(report) -> str:
+    if not isinstance(report, dict) or "orderFiles" not in report:
+        return ""
+    files = report.get("orderFiles") or {}
+    trace = report.get("orderTrace") or {}
+    if not isinstance(files, dict) or not isinstance(trace, dict):
+        return ""
+    def records(source, name):
+        value = source.get(name)
+        return [row for row in value if isinstance(row, dict)] if isinstance(value, list) else []
+
+    roles = {"bom": "发单 BOM", "cpl": "发单坐标", "referenceCpl": "参考坐标"}
+    receipts = []
+    for role, label in roles.items():
+        item = files.get(role)
+        if isinstance(item, dict):
+            detail = item.get("sha256") or item.get("error") or "文件无法读取"
+            receipts.append(f"<li>{label} · {h(item.get('path', ''))} <code>{h(detail)}</code></li>")
+        else:
+            receipts.append(f"<li>{label} · 未提供</li>")
+    body = ["<section class=\"panel\" id=\"order-files\"><h2>待发订单核对</h2>",
+            "<details><summary>核验文件与 SHA-256</summary><ul>", *receipts, "</ul></details>"]
+    if "bom" not in files:
+        body.append("<p>本次只核验已提供的材料，发给工厂的 BOM 尚未对照。</p>")
+    if "cpl" in files and "referenceCpl" not in files:
+        body.append("<p>贴片中心 X/Y 缺少独立参考坐标，位移尚未核验。</p>")
+    if trace:
+        body.append(f"<p>{h(trace.get('message', ''))}</p>")
+        rows = []
+        for row in records(trace, "candidates"):
+            intent = row.get("intent") or {}
+            findings = [c for field in ("bomFindings", "cplFindings", "designFindings")
+                        for c in records(row, field)]
+            explain = "".join(f"<li>{h(c.get('message', ''))} <code>{h(c.get('id', ''))}</code></li>"
+                              for c in findings)
+            notes = (f"<details><summary>查看 {len(findings)} 项依据</summary><ul>{explain}</ul></details>"
+                     if findings else "—")
+            cells = (row.get("name"), row.get("bom"), row.get("cpl"), row.get("designStatus"),
+                     intent.get("status", "—") if isinstance(intent, dict) else "—")
+            rows.append("<tr>" + "".join(f"<td>{h(c)}</td>" for c in cells) + f"<td>{notes}</td></tr>")
+        if rows:
+            body.extend(["<table class=\"grid\"><thead><tr><th>候选装配</th><th>发单 BOM</th><th>坐标表装配</th>"
+                         "<th>设计审查</th><th>场景要求</th><th>需复核的检查项</th></tr></thead><tbody>",
+                         *rows, "</tbody></table>"])
+    intent = report.get("intent")
+    if isinstance(intent, dict):
+        body.append(f"<h3>目标场景 · {h(intent.get('name', ''))}</h3><ul>")
+        for item in records(intent, "requirements"):
+            body.append(f"<li>{h(item.get('requirement', ''))} · {h(item.get('key', ''))} · "
+                        f"{h(item.get('status', ''))} · {h(item.get('reason', ''))}</li>")
+        body.append("</ul>")
+        blocked = records(intent, "blockedRepairs")
+        if blocked:
+            refs = [str(a.get("designator", "")) for a in blocked]
+            body.append(f"<p>场景约束已阻止修复计划。涉及位号 {h('、'.join(refs))}。</p>")
+    return "".join(body) + "</section>"
 
 
 def render_diff(model: dict) -> str:

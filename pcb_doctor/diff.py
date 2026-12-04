@@ -8,6 +8,13 @@ from .rules import REPORT_SCHEMA, audit
 DIFF_SCHEMA = "pcb-doctor/diff/v1"
 
 
+def same_netlist(before, after):
+    # EasyEDA assigns a new projectId when collect opens its disposable copy.
+    return (isinstance(before, dict) and isinstance(after, dict)
+            and {k: v for k, v in before.items() if k != "projectId"}
+            == {k: v for k, v in after.items() if k != "projectId"})
+
+
 def snapshot(data, connector, ground):
     if not isinstance(data, dict):
         raise EvidenceError("差分输入必须是证据或审查报告对象。")
@@ -31,11 +38,7 @@ def compare(before, after, connector=None, ground="GND"):
             unrelated.append(key)
 
     has_netlists = isinstance(before.get("netlist"), dict) and isinstance(after.get("netlist"), dict)
-    # EasyEDA assigns a new projectId when collect opens its disposable copy.
-    netlist_unchanged = has_netlists and (
-        {key: value for key, value in before["netlist"].items() if key != "projectId"}
-        == {key: value for key, value in after["netlist"].items() if key != "projectId"}
-    )
+    netlist_unchanged = same_netlist(before.get("netlist"), after.get("netlist"))
     old_variant, new_variant = before.get("variant"), after.get("variant")
     if isinstance(old_variant, dict) and isinstance(new_variant, dict):
         ids = {old_variant.get("value"), new_variant.get("value")}
