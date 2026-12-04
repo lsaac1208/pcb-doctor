@@ -24,10 +24,10 @@ python3 -B ../../scripts/pcb_doctor.py pre-order basis.json \
 
 预期退出码为 1，报告的 `orderTrace.classification` 为 `mixed`。发单 BOM 的物料与 R2-DNP 相符，坐标表的装配位号与 Basis 相符。Basis 满足双路 CC 下拉要求，R2-DNP 的 J1.B5 检查失败。把上面命令的 BOM 换成 `bom-basis.csv`，同一组候选和场景下返回 `target`，退出码为 0。HTML 中可展开每个候选的判定依据。
 
-- `--bom` 接收嘉立创英文列的实际发单 CSV/TSV，支持 UTF-8 与带 BOM 的 UTF-16。核验位号、数量和四项物料字段。安装组合或来源无法确认时返回 `unknown`。
-- `--compare-variant` 可重复，候选必须来自同一版网表、原理图与基础 BOM。结论表示文件内容与给定候选相符。多个候选内容相同时保留歧义。实际导出者、时间与 Gerber 版本归属需要其他证据。
-- `--intent` 指定场景名称、必须装配的位号 `mustFit`、必须留空的位号 `mustOmit`、必须通过的审查项 `requiredChecks`。报告逐项列出依据，场景约束冲突可阻止本次总检给出的修复计划。单独运行旧版 `plan` 命令只处理其输入的快照。
-- `--reference-cpl` 接收独立保存的、同一版设计和坐标系的已批准导出，比较共有位号的中心 X/Y，单位统一为 mm。全板一致平移要求确认原点。未提供参考时，报告标明中心位移尚未核验。几何结论与装配版本分别呈现。
+- `--bom` 接收嘉立创英文列的发单 CSV/TSV，支持 UTF-8 与带 BOM 的 UTF-16。比对位号、数量、Value、Footprint、Manufacturer Part 和 Supplier Part。厂商显示名和备注未参与比对。
+- `--compare-variant` 可重复。候选须来自同一版网表、原理图与基础 BOM。归属结论限于给定候选的装配内容。多个候选均相符时保留歧义。混包、错版或归属不明时，总检暂停修复计划和依赖所选目标的文件编辑提示。
+- `--intent` 声明场景名称、必须装配的位号 `mustFit`、必须留空的位号 `mustOmit` 和必须通过的检查 `requiredChecks`。报告在 `intent` 中判定所选设计快照，在 `orderIntent` 中判定实际订单文件。装配要求直接核对发单 BOM 和坐标表，功能要求还需找到两份文件共同匹配的设计快照。已证实的发单缺料会阻断订单，即使候选归属仍待确认。
+- `--reference-cpl` 接收独立保存、同版同坐标系的已批准贴片表。参考位号在出货表中缺失、面别不符或角度偏差超过 0.5° 时阻断。共有位号的中心 X/Y 统一换算为 mm。整组位置符合常见平移、镜像、交换轴或单位比例时要求复核坐标系。未提供基准时，JSON 在 `verificationScope.referencePlacement` 标记 `not-requested`。
 - Agent 可在原有 `pcb_doctor_pre_order` 工具上传入 `bom_path`、`cpl_path`、`compare_variants`、`intent_path` 和 `reference_cpl`。文件 SHA-256 记录在 `orderFiles`。
 
 研究依据、产品边界与下一阶段的验收问题见[产品研究](docs/product-frontier-research.md)。

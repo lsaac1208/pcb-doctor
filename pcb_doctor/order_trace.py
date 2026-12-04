@@ -1,8 +1,10 @@
 """Replay one captured order against sibling variants of the same design."""
 
+import csv
+
 from . import EvidenceError, bom_items
 from .diff import same_netlist
-from .order_bom import check_order_bom, expected_assembly
+from .order_bom import check_order_bom, expected_assembly, read_order_bom
 from .pack_check import check_parsed_pack
 from .rules import audit
 
@@ -52,7 +54,51 @@ def evaluate_intent(intent, snapshot, design):
             tests.append({"requirement": field, "key": key, "status": status, "reason": reason})
     statuses = {t["status"] for t in tests}
     status = "unknown" if "unknown" in statuses else ("fail" if "fail" in statuses else "pass")
-    return {"name": intent["name"], "status": status, "requirements": tests}
+    return {"name": intent["name"], "scope": "design-snapshot", "status": status, "requirements": tests}
+
+
+def evaluate_order_intent(design_intent, bom_payload, parsed_cpl, matched_intent):
+    """Check population in the supplied files. Electrical evidence needs a matching snapshot."""
+    try:
+        _, bom_lines = read_order_bom(bom_payload)
+    except (EvidenceError, UnicodeError, csv.Error):
+        bom_lines = None
+    cpl_lines = None
+    if parsed_cpl and parsed_cpl["rows"] and not (parsed_cpl["duplicates"] or parsed_cpl["malformed"]):
+        cpl_lines = {row["designator"]: row["line"] for row in parsed_cpl["rows"]}
+    matched_checks = {r["key"]: r for r in (matched_intent or {}).get("requirements", [])
+                      if r["requirement"] == "requiredChecks"}
+    tests = []
+    for item in design_intent["requirements"]:
+        kind, key = item["requirement"], item["key"]
+        if kind == "requiredChecks":
+            match = matched_checks.get(key)
+            tests.append(dict(match) if match else dict(item, status="unknown",
+                         reason="实际 BOM 与坐标尚未共同匹配到可核验此检查的快照。"))
+            continue
+        if item["status"] == "unknown":
+            tests.append(dict(item))
+            continue
+        sources = {}
+        for name, lines in (("bom", bom_lines), ("cpl", cpl_lines)):
+            if lines is None:
+                sources[name] = {"status": "unknown"}
+            else:
+                present = key in lines
+                sources[name] = {"status": "pass" if present == (kind == "mustFit") else "fail",
+                                 "present": present, "line": lines.get(key)}
+        statuses = {s["status"] for s in sources.values()}
+        status = "fail" if "fail" in statuses else ("unknown" if "unknown" in statuses else "pass")
+        summary = []
+        for name, source in sources.items():
+            label = "发单 BOM" if name == "bom" else "发单坐标"
+            detail = "无法核验" if source["status"] == "unknown" else (
+                f"第 {source['line']} 行含 {key}" if source["present"] else f"缺少 {key}")
+            summary.append(f"{label}{detail}")
+        tests.append(dict(item, status=status, reason="；".join(summary), sources=sources))
+    statuses = {t["status"] for t in tests}
+    status = "fail" if "fail" in statuses else ("unknown" if "unknown" in statuses else "pass")
+    return {"name": design_intent["name"], "scope": "shipment-files", "status": status, "requirements": tests}
 
 
 def _variant_id(snapshot):

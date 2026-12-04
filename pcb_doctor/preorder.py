@@ -16,10 +16,10 @@ import zipfile
 from pathlib import Path
 
 from . import EvidenceError, bom_items
-from .order_bom import check_order_bom
-from .order_trace import evaluate_intent, trace_order, validate_intent
+from .order_bom import COMPARED_FIELDS, check_order_bom
+from .order_trace import evaluate_intent, evaluate_order_intent, trace_order, validate_intent
 from .pack_check import check_parsed_pack, check_production_pack, parse_cpl_bytes
-from .placement_compare import compare_placement_centers
+from .placement_compare import compare_reference_placements
 from .pcb_sync import check_pcb_sync, inspect_project_pcb
 from .rules import audit
 
@@ -222,6 +222,8 @@ def run_preorder(evidence, *, project_path=None, cpl_path=None, gerber_path=None
     stages = {}
     checks = []
     files = {}
+    bom_payload = parsed = bom_report = pack_report = None
+    confirmed_conflict = False
     if intent is not None:
         validate_intent(intent)
     if compare_variants and (bom_path is None or cpl_path is None):
@@ -243,6 +245,8 @@ def run_preorder(evidence, *, project_path=None, cpl_path=None, gerber_path=None
     if bom_path is not None:
         bom_payload = _capture_order_file(bom_path, files, "bom")
         bom_report = check_order_bom(evidence, bom_payload)
+        files["bom"]["comparedFields"] = ["Designator", "Quantity", *COMPARED_FIELDS]
+        confirmed_conflict = bom_report["status"] == "fail"
         stages["order-bom"] = _stage_view(_with_checks(bom_report, bom_report["checks"]))
         checks.extend(bom_report["checks"])
 
@@ -260,16 +264,13 @@ def run_preorder(evidence, *, project_path=None, cpl_path=None, gerber_path=None
         if Path(cpl_path).exists() and Path(reference_cpl).exists() and Path(cpl_path).samefile(reference_cpl):
             raise EvidenceError("出货与参考坐标指向同一文件。请选择独立保存的基准导出。")
         reference, reference_error = _capture_cpl(reference_cpl, files, "referenceCpl")
-        geometry = compare_placement_centers(parsed, reference)
+        geometry = compare_reference_placements(parsed, reference)
         if parse_error or reference_error:
             geometry["checks"][0]["message"] = parse_error or reference_error
-        uncovered = geometry["coverage"]["extraInActual"]
-        if uncovered:
-            geometry["checks"].append(_decision_check(
-                "CPL-COVERAGE", "发单坐标的基准覆盖", "unknown",
-                "这些出货位号缺少参考中心坐标：" + "、".join(uncovered), {"uncovered": uncovered}))
         stages["placement-centers"] = _stage_view(_with_checks(geometry, geometry["checks"]))
+        stages["placement-centers"]["status"] = geometry["status"]
         stages["placement-centers"]["coverage"] = geometry["coverage"]
+        confirmed_conflict |= geometry["status"] == "fail"
         checks.extend(geometry["checks"])
 
     if gerber_path is not None:
@@ -279,6 +280,17 @@ def run_preorder(evidence, *, project_path=None, cpl_path=None, gerber_path=None
 
     report = _identity(audit_report)
     repair_plan = audit_report["repairPlan"]
+    trace = None
+    if compare_variants:
+        trace = trace_order(evidence, compare_variants, bom_payload=bom_payload, parsed_cpl=parsed,
+                            target_design=audit_report, target_bom=bom_report,
+                            connector=connector, ground=ground, intent=intent)
+        report["orderTrace"] = trace
+        checks.append(_decision_check("TRACE", "订单变体对照", trace["status"], trace["message"],
+                                      {"classification": trace["classification"]}))
+        confirmed_conflict |= trace["status"] == "fail"
+        if pack_report["status"] == "fail" and bom_report["status"] != "unknown":
+            confirmed_conflict = True
     if intent is not None:
         design_intent = evaluate_intent(intent, evidence, audit_report)
         protected = set(intent.get("mustOmit", []))
@@ -291,25 +303,37 @@ def run_preorder(evidence, *, project_path=None, cpl_path=None, gerber_path=None
                       if item.get("fixable") else item for item in checks]
         report["intent"] = design_intent
         conflicts = [item["key"] for item in design_intent["requirements"] if item["status"] != "pass"]
-        message = "场景要求全部满足。" if not conflicts else "需复核的场景要求：" + "、".join(conflicts)
-        checks.append(_decision_check("INTENT", intent["name"], design_intent["status"], message,
+        message = "所选设计快照满足场景要求。" if not conflicts else "所选设计快照需复核：" + "、".join(conflicts)
+        checks.append(_decision_check("INTENT", "所选设计 · " + intent["name"], design_intent["status"], message,
                                       {"requirements": design_intent["requirements"]}))
-    if compare_variants:
-        trace = trace_order(evidence, compare_variants, bom_payload=bom_payload, parsed_cpl=parsed,
-                            target_design=audit_report, target_bom=bom_report,
-                            connector=connector, ground=ground, intent=intent)
-        report["orderTrace"] = trace
-        # File mismatches already have per-ref findings. Score the trace only if it
-        # contributes a distinct result (e.g. ambiguous sibling variants).
-        if trace["status"] not in {bom_report["status"], pack_report["status"]}:
-            checks.append(_decision_check("TRACE", "订单变体对照", trace["status"], trace["message"],
-                                          {"classification": trace["classification"]}))
+        if bom_path is not None or cpl_path is not None:
+            match = None
+            if trace and trace["classification"] in ("target", "other-variant"):
+                match = next(r["intent"] for r in trace["candidates"] if r["bom"] == r["cpl"] == "pass")
+            elif not trace and bom_report and bom_report["status"] == "pass" and pack_report:
+                population_checks = [c for c in pack_report["checks"] if c["ruleId"] != "R-CPL-PLACEMENT"]
+                if population_checks and all(c["status"] == "pass" for c in population_checks):
+                    match = design_intent
+            shipment = evaluate_order_intent(design_intent, bom_payload, parsed, match)
+            report["orderIntent"] = shipment
+            unresolved = [r["key"] for r in shipment["requirements"] if r["status"] != "pass"]
+            message = "发单文件与场景要求相符。" if not unresolved else "发单文件需复核：" + "、".join(unresolved)
+            checks.append(_decision_check("SHIPMENT-INTENT", "待发订单 · " + intent["name"],
+                                          shipment["status"], message, {"requirements": shipment["requirements"]}))
+            confirmed_conflict |= shipment["status"] == "fail"
+    if trace and trace["classification"] != "target":
+        hold = "请先确认生产目标并核对订单文件，再重新生成修复建议。"
+        repair_plan = dict(repair_plan, applicable=False, actions=[], holdReason=hold)
+        independent = {"R-GERBER-PACK", "R-CPL-PLACEMENT", "R-CPL-CENTER"}
+        checks = [dict(c, fixable=False, fixHint=hold)
+                  if c["ruleId"] not in independent and c["status"] != "pass" and (c["fixHint"] or c["fixable"])
+                  else c for c in checks]
     unique = _unique_checks(checks)
     check_status, score, summary = _score(unique)
     stage_status = _strictest(item["status"] for item in stages.values())
     report.update(
         schema=PREORDER_SCHEMA,
-        status=_strictest((stage_status, check_status)),
+        status="fail" if confirmed_conflict else _strictest((stage_status, check_status)),
         healthScore=score,
         summary=summary,
         checks=unique,
@@ -317,6 +341,17 @@ def run_preorder(evidence, *, project_path=None, cpl_path=None, gerber_path=None
         repairPlan=repair_plan,
     )
     report["orderFiles"] = files
+    pcb_orientation = "not-requested"
+    if project_path is not None and cpl_path is not None:
+        pcb_orientation = _strictest(c["status"] for c in checks if c["ruleId"] == "R-CPL-PLACEMENT")
+    report["verificationScope"] = {
+        "shipmentBom": stages.get("order-bom", {}).get("status", "not-requested"),
+        "shipmentCpl": stages.get("pack-check", {}).get("status", "not-requested"),
+        "referencePlacement": stages.get("placement-centers", {}).get("status", "not-requested"),
+        "pcbOrientation": pcb_orientation,
+        "referencePlacementFields": ["Designator", "Mid X", "Mid Y", "Layer", "Rotation"]
+                                    if reference_cpl is not None else [],
+    }
     return report
 
 

@@ -20,6 +20,8 @@
 
 [实际命令与可运行样例](../README.md) · [场景与混包回归](../tests/test_order_trace.py) · [坐标对照回归](../tests/test_placement_compare.py)
 
+交叉审查又复现了三份会被放行的订单：所有器件转 90°、所有器件翻到底层，以及变体 BOM 与发单坐标一起少了 C2，但已批准贴片表仍有 C2。现在只要给出已批准的同版参考表，这三份订单均会被拦截。另一个反例是所选设计满足两路 CC 下拉，但实际 BOM 少 R2。报告分别给出设计与实际文件的判定，遇到混包先暂停依赖目标变体的修复建议。
+
 ## 下一项高价值实验
 
 **首选是固件与装配版本联检。** 找一块同时开放嘉立创工程和可构建固件的 MCU 板，固定工程和固件的修订。以 Zephyr 构建生成的最终 devicetree 为输入，从一个启用的 I²C 外设开始。用可核验的芯片与封装引脚表把固件所选总线接到原理图网络，核对外设地址、上拉和目标 BOM。让报告回答“为什么软件会调用一个这版没有焊的器件”。这项能力目前处于研究阶段。[Zephyr 最终 devicetree 的取得方法](https://docs.zephyrproject.org/latest/build/dts/howtos.html) · [Zephyr 引脚配置](https://docs.zephyrproject.org/latest/hardware/pinctrl/index.html)

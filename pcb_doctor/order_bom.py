@@ -10,6 +10,7 @@ from .rules import bom_checks, indexed_components
 
 _REQUIRED = {"Designator", "Quantity", "Value", "Footprint", "Manufacturer Part", "Supplier Part"}
 _COLUMNS = _REQUIRED | {"No.", "Comment", "Manufacturer", "Supplier"}
+COMPARED_FIELDS = ("Value", "Footprint", "Manufacturer Part", "Supplier Part")
 _TITLES = {
     "EVIDENCE": "目标装配证据",
     "FILE": "发单 BOM 文件",
@@ -32,7 +33,7 @@ def _check(kind, status, message, details, ref=None):
         "target": {"designator": ref} if ref else {},
         "message": message,
         "evidence": details,
-        "standardRef": "EasyEDA 当前变体 effectiveBom 的位号、Value、封装、制造商及供应商料号",
+        "standardRef": "EasyEDA 当前变体的位号、数量、Value、Footprint、Manufacturer Part、Supplier Part",
         "fixable": False,
         "fixHint": "" if status == "pass" else "核对当前变体，重新导出装配证据和待上传 BOM。",
     }
@@ -121,6 +122,15 @@ def expected_assembly(evidence):
     return expected
 
 
+def read_order_bom(payload):
+    if not isinstance(payload, bytes):
+        raise EvidenceError("待上传 BOM 必须为文件字节。")
+    encoding = "utf-16" if payload.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
+    raw = payload.decode(encoding)
+    lines = _row_lines(raw)
+    return bom_items(raw), lines
+
+
 def check_order_bom(evidence: dict, payload: bytes) -> dict:
     """Return pass/fail for a comparable order file, unknown for unusable inputs."""
     try:
@@ -129,12 +139,7 @@ def check_order_bom(evidence: dict, payload: bytes) -> dict:
         return {"status": "unknown", "checks": [_check("EVIDENCE", "unknown", str(exc), {"source": "evidence"})]}
 
     try:
-        if not isinstance(payload, bytes):
-            raise EvidenceError("待上传 BOM 必须为文件字节。")
-        encoding = "utf-16" if payload.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
-        raw = payload.decode(encoding)
-        lines = _row_lines(raw)
-        actual = bom_items(raw)
+        actual, lines = read_order_bom(payload)
     except (EvidenceError, UnicodeError, csv.Error) as exc:
         return {"status": "unknown", "checks": [_check("FILE", "unknown", str(exc), {"source": "orderBom"})]}
 
@@ -153,5 +158,6 @@ def check_order_bom(evidence: dict, payload: bytes) -> dict:
                                  {"source": "orderBom", "line": lines[ref], "differences": drift}, ref))
     if checks:
         return {"status": "fail", "checks": checks}
-    return {"status": "pass", "checks": [_check("MATCH", "pass", f"全部 {len(actual)} 个装配位号和物料属性一致。",
-                                                {"comparedRefs": len(actual)})]}
+    return {"status": "pass", "checks": [_check("MATCH", "pass",
+            f"{len(actual)} 个位号、数量以及 {', '.join(COMPARED_FIELDS)} 与目标一致。",
+            {"comparedRefs": len(actual), "comparedFields": list(COMPARED_FIELDS)})]}

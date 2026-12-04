@@ -5,7 +5,7 @@ import math
 import re
 
 from . import EvidenceError
-from .pack_check import _cell, _cells, _map_columns, _parse_measure
+from .pack_check import ANGLE_TOLERANCE, _angle_delta, _cell, _cells, _map_columns, _parse_measure
 
 
 # parse_cpl_bytes retains six decimal places in each input unit. The smallest
@@ -14,14 +14,14 @@ _MM = {"mm": 1.0, "mil": 0.0254, "inch": 25.4}
 _TOL_MM = 0.001
 _STANDARD = (
     "参考须由使用者提供，为同版本、同坐标系的已批准 EDA 原始导出 CPL。"
-    "按位号比较 Mid X/Y，逐轴允许 0.001 mm 导出舍入差；此值不代表装配工艺允差。"
+    "中心逐轴允许 0.001 mm 导出舍入差。"
 )
 
 
 def _check(identifier, status, message, evidence, ref=None):
     return {
         "id": f"CPL-CENTER-{identifier}", "ruleId": "R-CPL-CENTER",
-        "category": "production-pack", "title": "出货 CPL 与参考 CPL 的中心坐标",
+        "category": "production-pack", "title": "出货 CPL 与已批准贴片表对照",
         "severity": "critical", "status": status, "message": message,
         "target": {"designator": ref} if ref else {}, "evidence": evidence,
         "standardRef": _STANDARD, "fixable": False,
@@ -56,6 +56,32 @@ def _centers(parsed):
             point.append(round(value * _MM[unit], 10))
         centers[ref] = (line, point)
     return centers
+
+
+def _frame_explanation(common, shipped, approved, changes):
+    """Look for a common convention; a fitted transform is never used to pass a file."""
+    if len(changes) < 2:
+        return None
+    pairs = [(approved[r][1], shipped[r][1]) for r in common]
+    # A translation is detectable with two rows, although its cause remains unknown.
+    models = [("整体平移", False, 1, 1, 1)]
+    if len({tuple(p) for p, _ in pairs}) >= 3:
+        for swap in (False, True):
+            for sx, sy in ((1, 1), (1, -1), (-1, 1), (-1, -1)):
+                if swap or sx != 1 or sy != 1:
+                    models.append(("轴向或镜像变化", swap, sx, sy, 1))
+        for scale in (25.4, 1 / 25.4, 0.0254, 1 / 0.0254, 1000, 0.001):
+            models.append(("单位比例变化", False, 1, 1, scale))
+    for label, swap, sx, sy, scale in models:
+        offsets = []
+        for (px, py), (x, y) in pairs:
+            if swap:
+                px, py = py, px
+            offsets.append((x - sx * scale * px, y - sy * scale * py))
+        if all(max(axis) - min(axis) <= _TOL_MM + 1e-10 for axis in zip(*offsets)):
+            return {"pattern": label, "swapXY": swap, "axisSigns": [sx, sy], "scale": scale,
+                    "offsetMm": list(offsets[0])}
+    return None
 
 
 def compare_placement_centers(actual: dict, reference: dict) -> dict:
@@ -104,13 +130,11 @@ def compare_placement_centers(actual: dict, reference: dict) -> dict:
     if not changes:
         return result("pass", [_check("MATCH", "pass", f"{len(common)} 个共有位号的中心坐标均在舍入差内。", coverage)])
 
-    if len(changes) >= 3 and len(changes) == len(actual_refs) == len(reference_refs):
-        # Require the entire range of deltas to agree per axis, independent of order.
-        axes = zip(*(change["deltaMm"] for change in changes))
-        if all(round(max(axis) - min(axis), 10) <= _TOL_MM for axis in axes):
-            message = (f"全部 {len(changes)} 个位号的位移一致，首个位移向量为 {changes[0]['deltaMm']} mm。"
-                       "仅凭两份 CPL 无法区分整板误挪与合法的原点变化，请确认导出坐标系。")
-            return result("unknown", [_check("TRANSLATION", "unknown", message, {"changes": changes})])
+    frame = _frame_explanation(common, shipped, approved, changes)
+    if frame:
+        message = (f"{len(common)} 个共有位号的坐标与同一{frame['pattern']}相容。"
+                   "请确认导出原点、单位及轴向后重新核对。")
+        return result("unknown", [_check("FRAME", "unknown", message, {"changes": changes, "transform": frame})])
 
     checks = []
     for change in changes:
@@ -120,3 +144,36 @@ def compare_placement_centers(actual: dict, reference: dict) -> dict:
                    f"位移（出货减参考）{change['deltaMm']} mm。")
         checks.append(_check(f"DIFF-{ref}", "fail", message, change, ref))
     return result("fail", checks)
+
+
+def compare_reference_placements(actual, reference):
+    """Compare inventory, side and angle as well as centers to an approved export."""
+    report = compare_placement_centers(actual, reference)
+    checks = report["checks"]
+    coverage = report["coverage"]
+    if not coverage["known"] or any(p["duplicates"] or p["malformed"] for p in (actual, reference)):
+        return report
+    for field, status, message in (
+        ("missingFromActual", "fail", "参考坐标中存在、出货表中缺少的位号"),
+        ("extraInActual", "unknown", "缺少参考位置的出货位号"),
+    ):
+        if coverage[field]:
+            checks.append(_check(field, status, message + "：" + "、".join(coverage[field]), {field: coverage[field]}))
+    actual_rows = {r["designator"]: r for r in actual["rows"]}
+    ref_rows = {r["designator"]: r for r in reference["rows"]}
+    for ref in coverage["common"]:
+        row, base = actual_rows[ref], ref_rows[ref]
+        angle = _angle_delta(row["rotation"], base["rotation"])
+        if row["layer"] != base["layer"] or angle > ANGLE_TOLERANCE + 1e-6:
+            msg = (f"{ref} 发单第 {row['line']} 行为 {row['layer']}、{row['rotation']}°，"
+                   f"参考第 {base['line']} 行为 {base['layer']}、{base['rotation']}°。")
+            checks.append(_check(f"ORIENTATION-{ref}", "fail", msg, {
+                "actualLine": row["line"], "referenceLine": base["line"], "angleDifferenceDeg": angle,
+                "actualAngleDeg": row["rotation"], "referenceAngleDeg": base["rotation"],
+                "actualSide": row["layer"], "referenceSide": base["layer"]}, ref))
+    statuses = {c["status"] for c in checks}
+    report["status"] = "fail" if "fail" in statuses else ("unknown" if "unknown" in statuses else "pass")
+    report["explanation"] = "对照同版已批准贴片表，检查位号清单、中心 X/Y、面别与旋转。"
+    for check in checks:
+        check["standardRef"] = _STANDARD + "出货位号应与批准表相符，面别一致，旋转差按 360° 归一后最多 0.5°。"
+    return report

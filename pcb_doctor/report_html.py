@@ -547,10 +547,19 @@ def render_order_scope(report) -> str:
             "<details><summary>核验文件与 SHA-256</summary><ul>", *receipts, "</ul></details>"]
     if "bom" not in files:
         body.append("<p>本次只核验已提供的材料，发给工厂的 BOM 尚未对照。</p>")
+    elif isinstance(files["bom"], dict) and files["bom"].get("comparedFields"):
+        body.append("<p>发单 BOM 比对位号、数量、Value、Footprint、Manufacturer Part 与 Supplier Part。"
+                    "厂商显示名和备注未参与比对。</p>")
     if "cpl" in files and "referenceCpl" not in files:
         body.append("<p>贴片中心 X/Y 缺少独立参考坐标，位移尚未核验。</p>")
+        scope = report.get("verificationScope")
+        if isinstance(scope, dict) and scope.get("pcbOrientation") == "not-requested":
+            body.append("<p>本次没有提供 PCB 工程或参考贴片表，旋转与顶底层也尚未对照。</p>")
     if trace:
         body.append(f"<p>{h(trace.get('message', ''))}</p>")
+        plan = report.get("repairPlan") or {}
+        if isinstance(plan, dict) and plan.get("holdReason"):
+            body.append(f"<p>{h(plan['holdReason'])}</p>")
         rows = []
         for row in records(trace, "candidates"):
             intent = row.get("intent") or {}
@@ -567,9 +576,11 @@ def render_order_scope(report) -> str:
             body.extend(["<table class=\"grid\"><thead><tr><th>候选装配</th><th>发单 BOM</th><th>坐标表装配</th>"
                          "<th>设计审查</th><th>场景要求</th><th>需复核的检查项</th></tr></thead><tbody>",
                          *rows, "</tbody></table>"])
-    intent = report.get("intent")
-    if isinstance(intent, dict):
-        body.append(f"<h3>目标场景 · {h(intent.get('name', ''))}</h3><ul>")
+    for field, label in (("intent", "所选设计快照"), ("orderIntent", "实际发单文件")):
+        intent = report.get(field)
+        if not isinstance(intent, dict):
+            continue
+        body.append(f"<h3>{label} · {h(intent.get('name', ''))} · {h(intent.get('status', ''))}</h3><ul>")
         for item in records(intent, "requirements"):
             body.append(f"<li>{h(item.get('requirement', ''))} · {h(item.get('key', ''))} · "
                         f"{h(item.get('status', ''))} · {h(item.get('reason', ''))}</li>")

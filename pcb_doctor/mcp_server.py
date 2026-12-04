@@ -172,7 +172,7 @@ TOOL_DEFINITIONS = [
         {
             "evidence_path": _string_prop("pcb-doctor/easyeda-assembly/v1 证据 JSON 路径。"),
             "bom_path": _string_prop("实际准备发单的嘉立创 BOM 文件路径。"),
-            "reference_cpl": _string_prop("独立保存、同版同坐标系的参考 CPL。"),
+            "reference_cpl": _string_prop("独立保存的同版同坐标系参考 CPL，用于复核位号、中心、面别与旋转。"),
             "compare_variants": {"type": "array", "items": {"type": "string", "minLength": 1},
                                  "description": "同一设计的其他变体快照路径，配合 bom_path 和 cpl_path。"},
             "intent_path": _string_prop("可选装配和功能意图 JSON。"),

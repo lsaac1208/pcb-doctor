@@ -1,4 +1,6 @@
 import copy
+import csv
+import io
 import json
 from pathlib import Path
 import subprocess
@@ -38,6 +40,14 @@ class OrderTraceTests(unittest.TestCase):
         self.assertIn("USBC-CC-B5", [c["id"] for c in dnp["designFindings"]])
         self.assertIn("R2", basis["bomFindings"][0]["message"])
         self.assertEqual(set(mixed["orderFiles"]), {"bom", "cpl"})
+        self.assertEqual(mixed["intent"]["status"], "pass")
+        self.assertEqual(mixed["orderIntent"]["status"], "fail")
+        self.assertEqual(mixed["orderIntent"]["requirements"][1]["sources"]["bom"]["present"], False)
+        self.assertIn("ORDER-TRACE", [c["id"] for c in mixed["checks"]])
+        self.assertIn("holdReason", mixed["repairPlan"])
+        self.assertEqual(matched["orderIntent"]["status"], "pass")
+        self.assertEqual(matched["verificationScope"]["referencePlacement"], "not-requested")
+        self.assertEqual(matched["verificationScope"]["pcbOrientation"], "not-requested")
 
     def test_ambiguity_unrelated_revision_and_unreadable_bom(self):
         alias = snapshot("basis")
@@ -46,6 +56,9 @@ class OrderTraceTests(unittest.TestCase):
         self.assertEqual((rep["status"], rep["orderTrace"]["classification"]), ("unknown", "ambiguous"))
         alias["netlist"]["version"] = "different"
         self.assertEqual(self.replay(candidate=alias)["orderTrace"]["classification"], "inconclusive")
+        conflict = run_preorder(snapshot("basis"), compare_variants=[alias],
+                                bom_path=DEMO / "bom-r2-dnp.csv", cpl_path=CPL)
+        self.assertEqual((conflict["status"], conflict["orderTrace"]["status"]), ("fail", "unknown"))
         rep = self.replay("absent-file.csv")
         self.assertEqual(rep["status"], "unknown")
         self.assertIn("error", rep["orderFiles"]["bom"])
@@ -65,6 +78,20 @@ class OrderTraceTests(unittest.TestCase):
                 self.assertEqual(rep["status"], "fail")
                 dnp = next(c for c in rep["orderTrace"]["candidates"] if c["name"] == "R2-DNP")
                 self.assertEqual((dnp["bom"], dnp["cpl"], dnp["intent"]["status"]), ("pass", "pass", "fail"))
+                self.assertEqual(rep["orderIntent"]["status"], "fail")
+                functional = {r["key"]: r["status"] for r in rep["orderIntent"]["requirements"]}
+                self.assertEqual(functional["USBC-CC-B5"], "fail")
+
+    def test_coherent_other_order_holds_conflicting_repair_advice(self):
+        report = run_preorder(snapshot("r2-dnp"), bom_path=DEMO / "bom-basis.csv", cpl_path=CPL,
+                              compare_variants=[snapshot("basis")], intent=snapshot("reversible-usbc.intent"))
+        self.assertEqual(report["orderTrace"]["classification"], "other-variant")
+        self.assertEqual((report["intent"]["status"], report["orderIntent"]["status"]), ("fail", "pass"))
+        self.assertFalse(report["repairPlan"]["applicable"])
+        self.assertEqual(report["repairPlan"]["actions"], [])
+        self.assertFalse(any(c["fixable"] for c in report["checks"]))
+        leak = next(c for c in report["checks"] if c["id"] == "CPL-DNP-R2")
+        self.assertEqual(leak["fixHint"], report["repairPlan"]["holdReason"])
 
     def test_removing_the_dnp_row_preserves_an_independent_u1_fault(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -139,6 +166,44 @@ class OrderTraceTests(unittest.TestCase):
             self.assertEqual(report["status"], "unknown")
             self.assertEqual(report["orderTrace"]["classification"], "target")
             self.assertEqual(len(report["stages"]["placement-centers"]["coverage"]["extraInActual"]), 12)
+
+    def test_rotation_layer_and_reference_omission_without_pcb(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            shipped = Path(tmp) / "shipped.csv"
+            rows = list(csv.DictReader(io.StringIO(CPL.read_bytes().decode("utf-16")), delimiter="\t"))
+            for fault in ("rotation", "side", "omit"):
+                with self.subTest(fault=fault):
+                    target = snapshot("basis")
+                    altered = copy.deepcopy(rows)
+                    if fault == "omit":
+                        target.update(variant={"value": "without-c2", "text": "C2-DNP"}, omittedRefs=["C2"],
+                                      bomSource="easyeda-scratch-project")
+                        target["effectiveBom"] = target["effectiveBom"].replace("2\t2\t100nF\tC2,C4\t",
+                                                                                "2\t1\t100nF\tC4\t")
+                        altered = [r for r in altered if r["Designator"] != "C2"]
+                    else:
+                        for row in altered:
+                            if fault == "rotation":
+                                row["Rotation"] = str(float(row["Rotation"]) + 90)
+                            else:
+                                row["Layer"] = "Bottom"
+                    out = io.StringIO()
+                    writer = csv.DictWriter(out, fieldnames=rows[0].keys(), delimiter="\t")
+                    writer.writeheader()
+                    writer.writerows(altered)
+                    shipped.write_bytes(out.getvalue().encode("utf-16"))
+                    bom = Path(tmp) / "shipment-bom.csv"
+                    bom.write_bytes(target["effectiveBom"].encode())
+                    rep = run_preorder(target, bom_path=bom, cpl_path=shipped, reference_cpl=CPL)
+                    self.assertEqual(rep["stages"]["audit"]["status"], "pass")
+                    self.assertEqual(rep["stages"]["pack-check"]["status"], "pass")
+                    self.assertEqual(rep["status"], "fail")
+                    stage = rep["stages"]["placement-centers"]
+                    self.assertEqual(stage["status"], "fail")
+                    if fault == "omit":
+                        self.assertEqual(stage["coverage"]["missingFromActual"], ["C2"])
+                    else:
+                        self.assertEqual(stage["summary"]["failed"], len(rows))
 
     def test_intent_distinguishes_electrically_clean_but_wrong_population(self):
         intent = {"schema": "pcb-doctor/order-intent/v1", "name": "暗室指示灯留空", "mustOmit": ["LED1"]}

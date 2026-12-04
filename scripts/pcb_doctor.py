@@ -386,7 +386,7 @@ def main():
     preorder.add_argument("--bom", type=Path, help="实际准备发单的嘉立创 BOM 文件")
     preorder.add_argument("--compare-variant", type=Path, action="append", default=[],
                           help="同版设计的另一份变体快照，可重复；与实际 BOM、CPL 对照")
-    preorder.add_argument("--reference-cpl", type=Path, help="独立保存、同版同坐标系的已批准 CPL，用于复核中心坐标")
+    preorder.add_argument("--reference-cpl", type=Path, help="同版同坐标系的已批准 CPL，复核位号、中心、顶底层和旋转")
     preorder.add_argument("--intent", type=Path, help="装配和功能意图 JSON（pcb-doctor/order-intent/v1）")
     preorder.add_argument("--gerber", type=Path, help="可选 Gerber ZIP 归档路径")
     preorder.add_argument("--connector")

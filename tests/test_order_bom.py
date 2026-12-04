@@ -65,6 +65,15 @@ class OrderBomTests(unittest.TestCase):
             with self.subTest(encoding=encoding):
                 self.assertEqual(check_order_bom(snapshot(), prefix + reordered.encode(encoding))["status"], "pass")
 
+    def test_match_declares_the_compared_fields(self):
+        rows = split_rows()
+        rows[0].update(Manufacturer="Other display name", Comment="free text")
+        result = check_order_bom(snapshot(), csv_text(rows).encode())
+        self.assertEqual(result["status"], "pass")
+        check, = result["checks"]
+        self.assertEqual(check["evidence"]["comparedFields"], ["Value", "Footprint", "Manufacturer Part", "Supplier Part"])
+        self.assertIn("Manufacturer Part", check["message"])
+
     def test_differences_have_distinct_ids_and_physical_line_numbers(self):
         rows = split_rows()
         rows[0]["Comment"] = 'comment with a comma, quote " and\r\nsecond line'

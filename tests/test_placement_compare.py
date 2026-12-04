@@ -56,16 +56,22 @@ class PlacementCompareTests(unittest.TestCase):
         self.assertIn("原点", finding["message"])
         self.assertEqual(len(finding["evidence"]["changes"]), 3)
 
-    def test_nonuniform_shifts_and_two_uniform_shifts_list_components(self):
-        for actual, reference, refs in [
-            (cpl("R1,20,0", "R2,-20,0", "R3,0,20"), cpl("R1,0,0", "R2,0,0", "R3,0,0"),
-             ["R1", "R2", "R3"]),
-            (cpl("R1,20,0", "R2,20,0"), cpl("R1,0,0", "R2,0,0"), ["R1", "R2"]),
-        ]:
-            with self.subTest(refs=refs):
-                report = compare_placement_centers(actual, reference)
-                self.assertEqual(report["status"], "fail")
-                self.assertEqual([f["target"]["designator"] for f in report["checks"]], refs)
+    def test_nonuniform_shifts_list_individual_coordinates(self):
+        actual = cpl("R1,20,0", "R2,-20,0", "R3,0,20")
+        report = compare_placement_centers(actual, cpl("R1,0,0", "R2,0,0", "R3,0,0"))
+        self.assertEqual(report["status"], "fail")
+        self.assertEqual([f["target"]["designator"] for f in report["checks"]], ["R1", "R2", "R3"])
+
+    def test_common_convention_is_one_unresolved_finding(self):
+        ref = cpl("R1,1,2", "R2,-3,4", "C1,9,7")
+        for actual, baseline in (
+                (cpl("R1,8,2", "R2,4,4"), cpl("R1,1,2", "R2,-3,4")),
+                (cpl("R1,1,-2", "R2,-3,-4", "C1,9,-7"), ref),
+                (cpl("R1,2,1", "R2,4,-3", "C1,7,9"), ref),
+                (cpl("R1,1,2", "R2,-3,4", "C1,9,7", axes="Mid X(mil),Mid Y(mil)"), ref)):
+            report = compare_placement_centers(actual, baseline)
+            self.assertEqual(report["status"], "unknown")
+            self.assertEqual([c["id"] for c in report["checks"]], ["CPL-CENTER-FRAME"])
 
     def test_partial_coverage_and_disjoint_sets(self):
         actual = cpl("J1,0,0", "R7,-1,4")
