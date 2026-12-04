@@ -350,6 +350,8 @@ def audit(evidence, connector=None, ground="GND"):
         checks.extend(usb_checks(components, basis, effective, omissions, connector, ground))
         checks.extend(power_checks(components, basis, effective, omissions, ground))
         checks.extend(bom_checks(components, basis, effective, omissions))
+        from .rules_ext import extended_checks
+        checks.extend(extended_checks(components, basis, effective, omissions, ground))
         if not variant_valid or (isinstance(variant, dict) and variant.get("value") == "basis"):
             for item in checks:
                 if item["fixable"]:

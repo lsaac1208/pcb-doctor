@@ -73,6 +73,20 @@ EVIDENCE_FIELDS = (
     ("rowCount", "坐标总行数"),
     ("encoding", "文件编码"),
     ("unit", "坐标单位"),
+    ("files", "归档层文件"),
+    ("bytes", "字节数"),
+    ("invalidFiles", "格式异常文件"),
+    ("limitBytes", "体积上限 (字节)"),
+    ("declaredBytes", "声明解压体积 (字节)"),
+    ("member", "归档成员"),
+    ("pullups", "候选上拉电阻"),
+    ("installedPullups", "已装配上拉电阻"),
+    ("loadCapacitors", "候选负载电容"),
+    ("installedLoadCapacitors", "已装配负载电容"),
+    ("resetCapacitors", "复位对地电容"),
+    ("connectedDevices", "复位关联器件"),
+    ("seriesResistors", "候选串联限流电阻"),
+    ("installedSeriesResistors", "已装配串联限流电阻"),
 )
 
 __all__ = ["render_html_report"]
