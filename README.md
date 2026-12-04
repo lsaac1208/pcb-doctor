@@ -26,10 +26,10 @@ git clone https://github.com/lsaac1208/pcb-doctor.git
 cd pcb-doctor
 ```
 
-仓库包含真实导出、真实日志摘录与人工建模三类离线测试数据：**USB-C 案例**（`examples/usb-c-cc/`）为原创 `.eprj3` 工程经嘉立创 EDA `4.1.105` **真实导出**的 `.enet` 2.0.0 与 BOM 快照；**PCB 焊盘同步案例**（`examples/pcb-sync/`）中的 `.epcb2` 为自真实 4 层工程摘录的合法 PCB 记录，配套 `synced.json` / `drifted.json` 为离线建模快照；**MCU + LDO 电源树**（`examples/power-mcu/`）与**贴片坐标 CPL**（`examples/pack-cpl/`，含嘉立创真实格式 UTF-16LE BOM + TAB）为按官方格式规范构建的离线夹具。无嘉立创 EDA 客户端即可直接运行全套诊断、PCB 同步、生产包门禁、MCP 服务与 **76 项**自动化单元测试：
+仓库包含真实导出、真实日志摘录与人工建模三类离线测试数据：**双变体实物验证小板**（[`examples/demo-board/`](examples/demo-board/README.md)，原创 2 层 `40.64 × 25.4 mm` USB-C + 3.3V LDO 双指示灯工程，`SCH DRC / PCB DRC` 均 0 违规，含嘉立创 EDA `4.1.105` **真实导出**的 `.enet` 2.0.0、双变体 BOM、UTF-16LE 贴片坐标与 15 件套 Gerber）及 **USB-C 最小夹具**（`examples/usb-c-cc/`，同样为真机真实导出）；**PCB 焊盘同步案例**（`examples/pcb-sync/`）中的 `.epcb2` 为自真实 4 层工程摘录的合法 PCB 记录，配套 `synced.json` / `drifted.json` 为离线建模快照；**MCU + LDO 电源树**（`examples/power-mcu/`）与**贴片坐标 CPL**（`examples/pack-cpl/`，含嘉立创真实格式 UTF-16LE BOM + TAB）为按官方格式规范构建的离线夹具。无嘉立创 EDA 客户端即可直接运行全套诊断、PCB 同步、生产包门禁、MCP 服务与 **92 项**自动化单元测试：
 
 ```sh
-# 1. 运行全部自动化验收测试（76 项：首版验收 + 多规则/修复/差分 + 离线 PCB 同步 + CPL 生产包 + MCP 活管道 + HTML 安全）
+# 1. 运行全部自动化验收测试（92 项：首版验收 + 多规则/修复/差分 + 离线 PCB 同步 + CPL 生产包 + 模拟 EDA `--cpl-out` + MCP 活管道与演示客户端 + 双变体演示板 + HTML 安全）
 python3 -B -m unittest discover -s tests -v
 
 # 2. 案例 1（原创真工程 USB-C CC 装配变体）：正常通过 vs 故障拦截
@@ -41,11 +41,13 @@ python3 scripts/pcb_doctor.py audit examples/usb-c-cc/r2-dnp.json --connector J1
 python3 scripts/pcb_doctor.py audit examples/power-mcu/healthy.json
 python3 scripts/pcb_doctor.py audit examples/power-mcu/faulty.json
 
-# 4. 案例 3（离线 .epcb2 原理图↔PCB 同步 & 贴片坐标 CPL 生产包门禁）
-python3 scripts/pcb_doctor.py pcb-sync examples/pcb-sync/synced.json 'examples/pcb-sync/project/PCB Sync Fixture.eprj3'
-python3 scripts/pcb_doctor.py pcb-sync examples/pcb-sync/drifted.json 'examples/pcb-sync/project/PCB Sync Fixture.eprj3'
-python3 scripts/pcb_doctor.py pack-check examples/usb-c-cc/basis.json examples/pack-cpl/usbc-basis-utf16.csv
-python3 scripts/pcb_doctor.py pack-check examples/usb-c-cc/r2-dnp.json examples/pack-cpl/usbc-dnp-leaked.csv
+# 4. 案例 3（可打样 2 层演示小板全链路 + 离线 .epcb2 同步 & CPL 门禁 + 一键 MCP 演示）
+python3 scripts/pcb_doctor.py audit examples/demo-board/basis.json
+python3 scripts/pcb_doctor.py audit examples/demo-board/r2-dnp.json
+python3 scripts/pcb_doctor.py pcb-sync examples/demo-board/basis.json 'examples/demo-board/project/PCB Doctor USB-C Power Demo.eprj3'
+python3 scripts/pcb_doctor.py pack-check examples/demo-board/basis.json examples/demo-board/cpl-basis-utf16.csv --project 'examples/demo-board/project/PCB Doctor USB-C Power Demo.eprj3'
+python3 scripts/pcb_doctor.py pack-check examples/demo-board/r2-dnp.json examples/demo-board/cpl-basis-utf16.csv --project 'examples/demo-board/project/PCB Doctor USB-C Power Demo.eprj3'
+python3 -B scripts/demo_mcp_client.py
 
 # 5. 案例 4（修复计划 → dry-run 预览 → 授权修复隔离副本 → 差分与离线 HTML 体检报告）
 rm -rf /tmp/pcb-repaired
@@ -67,7 +69,7 @@ python3 scripts/pcb_doctor.py report examples/usb-c-cc/basis.json --diff /tmp/pc
 
 | 子命令 | 作用 | 退出码约定 |
 | --- | --- | --- |
-| `collect` | 通过嘉立创 EDA CLI 在临时副本中无头打开 `.eprj3`，导出真实 `.enet` 网表与变体 BOM | `0` 成功 / `2` 取证失败 |
+| `collect` | 通过嘉立创 EDA CLI 在临时副本中无头打开 `.eprj3`，导出真实 `.enet` 网表与变体 BOM（加 `--cpl-out <path>` 可在同一会话原样导出 UTF-16LE 贴片坐标 CPL） | `0` 成功 / `2` 取证失败 |
 | `check` | 首版兼容命令：检查指定 USB-C 受电连接器分立 CC1/CC2 5.1 kΩ 下拉与装配 | `0` pass / `1` fail / `2` unknown |
 | `audit` | 多规则审查（`R-USBC-CC`、`R-PWR-DECOUP`、`R-BOM-SYNC`、`R-EVAR-DIFF`），输出 `report/v2` 与 0–100 健康度 | `0` pass / `1` fail / `2` unknown |
 | `plan` | 从审查证据生成带显式前置条件的修复计划 `repair-plan/v1` | `0` |
@@ -148,14 +150,17 @@ python3 scripts/pcb_doctor.py report /tmp/live-fix.json --out /tmp/live-closed-l
 ## 当前明确边界（不做与后续规划）
 
 - **当前明确不做**：PCB 走线/铺铜自动修改、Gerber/钻孔物理场求解、多图页或嵌套/共享分组的 `.evar` 自动写回、替代器件类变体写回、以及依赖外部大模型 API 的主观裁判。此外，`fix` 对源工程所在目录做整目录哈希与隔离复制，**要求每个 `.eprj3` 工程独占独立目录**（遵循嘉立创文件夹工程默认规范）。
-- **后续演进**：补齐验证小板 PCB 版图与打样正反插实测、升级复测新版嘉立创 EDA 客户端（`4.1.117+` / `4.1.123+` 原生变体 BOM 接口）、扩充真实开源 `.eprj3` 外部夹具。
+- **后续演进**：完成 `examples/demo-board/` 实物回板与 C-to-C 正反插实拍对比、升级复测新版嘉立创 EDA 客户端（`4.1.117+` / `4.1.123+` 原生变体 BOM 接口）、扩充更多真实开源 `.eprj3` 外部夹具。
 
 ---
 
 ## 仓库文档索引
 
 - [Agent Skill 接入规范（SKILL.md）](SKILL.md)
+- [可免费打样 2 层双变体实物验证小板（含 Gerber / BOM / UTF-16LE CPL）](examples/demo-board/README.md)
 - [官网立项申报书与可机测验收表](docs/proposal-and-acceptance.md)
 - [大众评审 10 分钟统一任务卡与反馈模板](docs/public-review-task-card.md)
-- [外部 4 层开源 `.eprj3` 工程试跑记录（G5.3）](docs/external-board-trial.md)
+- [外部试用招募文案与大众评审预演包（G5.1）](docs/community-trial-kit.md)
+- [3 分钟一镜到底录屏演示脚本（G5.2）](docs/demo-video-script.md)
+- [外部 4 层开源 `.eprj3` 工程实机全链路试跑记录（G5.3）](docs/external-board-trial.md)
 - [嘉立创 EDA 4.1.105 导出研究与实测记录](docs/easyeda-export-research.md)

@@ -76,6 +76,7 @@ jobs:
                   encoding="utf-8",
                   errors="strict",
                   env=env,
+                  timeout=60,
               )
               if completed.stderr.strip():
                   fail("stderr for %s: %s" % (args, completed.stderr))
@@ -200,6 +201,26 @@ jobs:
           pack_dnp = expect(1, ["pack-check", str(USB / "r2-dnp.json"), str(ROOT / "examples" / "pack-cpl" / "usbc-dnp-leaked.csv")])
           if pack_dnp.get("status") != "fail":
               fail("pack-check dnp %r" % (pack_dnp.get("status"),))
+
+          demo = ROOT / "examples" / "demo-board"
+          demo_proj = demo / "project" / "PCB Doctor USB-C Power Demo.eprj3"
+          if (expect(0, ["audit", str(demo / "basis.json")]).get("healthScore")) != 100:
+              fail("demo-board basis audit failed")
+          if (expect(1, ["audit", str(demo / "r2-dnp.json")]).get("healthScore")) != 75:
+              fail("demo-board r2-dnp audit failed")
+          if (expect(0, ["pcb-sync", str(demo / "basis.json"), str(demo_proj)]).get("healthScore")) != 100:
+              fail("demo-board pcb-sync failed")
+          if (expect(0, ["pack-check", str(demo / "basis.json"), str(demo / "cpl-basis-utf16.csv"), "--project", str(demo_proj)]).get("healthScore")) != 100:
+              fail("demo-board pack-check basis failed")
+          if (expect(1, ["pack-check", str(demo / "r2-dnp.json"), str(demo / "cpl-basis-utf16.csv"), "--project", str(demo_proj)]).get("healthScore")) != 50:
+              fail("demo-board pack-check dnp failed")
+
+          demo_mcp = subprocess.run(
+              [sys.executable, "-B", str(ROOT / "scripts" / "demo_mcp_client.py"), "--framing", "content-length", "--json"],
+              cwd=str(ROOT), capture_output=True, text=True, encoding="utf-8", timeout=60,
+          )
+          if demo_mcp.returncode != 0 or not json.loads(demo_mcp.stdout).get("ok"):
+              fail("demo_mcp_client failed: rc=%s stdout=%s stderr=%s" % (demo_mcp.returncode, demo_mcp.stdout, demo_mcp.stderr))
 
           mcp_proc = subprocess.Popen(
               [sys.executable, "-B", str(CLI), "mcp"],
