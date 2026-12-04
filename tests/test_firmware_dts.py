@@ -126,6 +126,8 @@ class FirmwareDTSTests(unittest.TestCase):
             ("0x0c000007", "0x0c000030", "outside nRF52840"),
             ("0x0c000007", "0x0d000007", "unsupported TWIM"),
             ("0x0c000007", "0x0c800007", "unsupported TWIM"),
+            ("group1 {", "group1 { bias-pull-down;", "unsupported default pinctrl modifiers"),
+            ("group1 {", "group1 { nordic,invert;", "unsupported default pinctrl modifiers"),
         ])
 
     def test_includes_and_incbin_cannot_open_other_files(self):

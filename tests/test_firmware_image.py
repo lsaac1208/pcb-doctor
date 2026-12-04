@@ -21,7 +21,7 @@ HEADER = f"""#define DT_N_COMPAT_MATCHES_seeed_xiao_ble_sense 1
 """.encode()
 
 
-def fixture(words=(0x0b00041b, 0x0c000007), *, ordinal=73, symbols=1, load_gap=0, ram_table=False):
+def fixture(words=(0x0b00001b, 0x0c000007), *, ordinal=73, symbols=1, load_gap=0, ram_table=False):
     # First segment carries two flash sections with 4 alignment bytes
     # between them. Second segment initializes a different RAM address.
     flash = 0x3000
@@ -91,6 +91,15 @@ class LinkedPinsTests(unittest.TestCase):
         self.assertEqual(result["evidence"]["actualPins"]["scl"], "P0.27")
         for word in [0x0c000007, 0x0b0001ff, 0x02000001]:
             self.assertEqual(self.check(words=(0x0b00001b, 0x0c000007, word))["status"], "fail")
+
+    def test_electrical_modifier_bits_in_linked_word_fail(self):
+        # Bits 9..18 encode Nordic pull, drive (e.g. D0S1), low-power, and invert.
+        for sda_word in (0x0c000207, 0x0c000407, 0x0c002007, 0x0c010007):
+            with self.subTest(word=hex(sda_word)):
+                result = self.check(words=(0x0b00001b, sda_word))
+                self.assertEqual(result["status"], "fail", result)
+        # Bits 19..23 remain unknown encoding bits.
+        self.assertEqual(self.check(words=(0x0b00001b, 0x0c080007))["status"], "unknown")
 
     def test_missing_or_ambiguous_mapping_is_unknown(self):
         for kwargs in [dict(symbols=0), dict(symbols=2), dict(ordinal=74), dict(load_gap=4),

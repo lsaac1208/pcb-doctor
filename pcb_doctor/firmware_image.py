@@ -154,9 +154,13 @@ def check_linked_pins(elf_bytes: bytes, header_bytes: bytes, reference_bin: byte
             for word in words:
                 role = {11: "scl", 12: "sda"}.get(word >> 24)
                 pin = word & 0x1ff
-                # Bits 9..18 carry electrical settings in linked Nordic pinctrl words.
+                # Bits 19..23 are unknown/reserved; bits 9..18 carry Nordic pull,
+                # drive, low-power, and invert modifiers that must stay zero for
+                # the plain default TWIM psels validated from DTS.
                 if word & 0x00f80000:
                     raise _Unsupported("引脚表包含未知的 Nordic 编码位")
+                if word & 0x0007fe00:
+                    raise _Mismatch("链接引脚表包含非默认的 Nordic 电气配置位（pull/drive/low-power/invert），与 DTS 默认引脚字不符")
                 if role is None or role in pins or pin >= 48:
                     raise _Mismatch("完整引脚表包含额外功能、重复功能或无效 GPIO")
                 pins[role] = f"P{pin // 32}.{pin % 32:02d}"

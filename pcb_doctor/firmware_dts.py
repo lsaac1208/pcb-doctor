@@ -96,6 +96,9 @@ def _default_groups(bus):
 def _twim_pins(bus):
     pins = {}
     for group in _default_groups(bus):
+        extra = sorted(set(group.props) - {"psels", "status", "phandle"})
+        if extra:
+            raise EvidenceError(f"{group.path} has unsupported default pinctrl modifiers: {', '.join(extra)}")
         for psel in _required(group, "psels").to_nums():
             # zephyr/dt-bindings/pinctrl/nrf-pinctrl.h: NRF_PSEL packs
             # the function in bits 31:24 and the GPIO number in bits 8:0.
