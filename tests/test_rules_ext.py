@@ -97,6 +97,27 @@ class ExtendedChecksTests(unittest.TestCase):
         result, = run_checks(i2c_chip(), passive("R1", "BUS_DATA", "GND", "10k"))
         self.assert_verdict(result, I2C, "fail", "critical")
 
+    def test_i2c_skips_unpopulated_bus_and_targets_fitted_chip(self):
+        for pin, net in (("SDA", "SDA"), ("P0.2", "I2C1_SDA"), ("SDA", "BUS_DATA")):
+            with self.subTest(pin=pin, net=net):
+                chip = i2c_chip(pin_name=pin, net=net)
+                pull = passive("R1", "3V3", net, "4.7k")
+                self.assertEqual(run_checks(chip, pull, dnp=("U1",)), [])
+                active = i2c_chip("U2", pin_name=pin, net=net)
+                result, = run_checks(chip, active, dnp=("U1",))
+                self.assert_verdict(result, I2C, "fail", "critical")
+                self.assertEqual(result["target"]["designator"], "U2")
+
+    def test_i2c_checks_equivalent_parallel_resistance(self):
+        for count, value, status, severity in ((2, "1k", "fail", "warning"), (2, "2k", "pass", "critical"),
+                                               (4, "88k", "pass", "critical"), (2, "50k", "fail", "warning")):
+            with self.subTest(value=value, count=count):
+                pulls = [passive(f"R{i + 1}", "3V3", "BUS_DATA", value) for i in range(count)]
+                result, = run_checks(i2c_chip(), *pulls)
+                self.assert_verdict(result, I2C, status, severity)
+                if status == "fail":
+                    self.assertIn("并联等效阻值超出 1–22 kΩ", result["message"])
+
     def test_i2c_ignores_unconnected_muxed_and_unrelated_but_flags_dedicated_shorts(self):
         for name, net in (("SDA", ""), ("PB7/SDA", "GND"), ("PB7/SCL", "3V3"), ("USDA", "BUS_SDATA")):
             with self.subTest(name=name, net=net):
@@ -223,6 +244,18 @@ class ExtendedChecksTests(unittest.TestCase):
                 result, = run_checks(mcu(net))
                 self.assert_verdict(result, RESET, "fail", severity)
 
+    def test_reset_unverified_pullup_needs_valid_capacitor_or_external_driver(self):
+        parts = (mcu("RESET"), passive("R1", "3V3", "RESET", "TBD"))
+        for extra, status in (((), "unknown"), ((passive("C1", "RESET", "GND", "TBD"),), "unknown"),
+                              ((passive("C1", "RESET", "GND", "100nF"),), "pass"),
+                              ((component("J1", [("SRST", "RESET"), ("GND", "GND")]),), "pass"),
+                              ((passive("R2", "3V3", "RESET", "0R"),), "fail")):
+            with self.subTest(extra=extra):
+                result, = run_checks(*parts, *extra)
+                self.assert_verdict(result, RESET, status, "warning")
+                if status == "unknown":
+                    self.assertIn("无法核验", result["message"])
+
     def test_reset_omitted_only_pullup_even_with_ground_capacitor(self):
         parts = (mcu("RESET"), passive("R1", "3V3", "RESET", "10k"), passive("C1", "RESET", "GND", "100nF"))
         for drift in (None, ("R1", {"Supplier Part": "C456"})):
@@ -295,6 +328,15 @@ class ExtendedChecksTests(unittest.TestCase):
         self.assert_verdict(direct, LED, "fail", "critical")
         self.assert_verdict(zero, LED, "fail", "critical")
 
+    def test_led_minimum_series_resistance(self):
+        led = component("LED1", [("A", "LED_A"), ("K", "GND")])
+        for value, status in (("1R", "fail"), ("22R", "pass")):
+            with self.subTest(value=value):
+                result, = run_checks(led, passive("R1", "5V", "LED_A", value))
+                self.assert_verdict(result, LED, status, "warning")
+                if status == "fail":
+                    self.assertIn("低于 22 Ω", result["message"])
+
     def test_led_omitted_resistor_gates_repair(self):
         led = component("LED1", [("A", "LED_A"), ("K", "GND")])
         for value, omissions, drift, fixable in (
@@ -302,6 +344,8 @@ class ExtendedChecksTests(unittest.TestCase):
             ("330R", (), None, False),
             ("330R", None, ("R1", {"Footprint": "TH"}), False),
             ("0R", None, None, False),
+            ("1R", None, None, False),
+            ("22R", None, None, True),
         ):
             with self.subTest(value=value, omissions=omissions, drift=drift):
                 result, = run_checks(led, passive("R1", "3V3", "LED_A", value),

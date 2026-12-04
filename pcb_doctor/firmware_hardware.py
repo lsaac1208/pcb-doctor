@@ -10,6 +10,7 @@ evidence is exclude-from-BOM.
 from pathlib import Path
 
 from . import EvidenceError
+from .firmware_check import _read_input
 
 
 _LIB = "Seeed Studio XIAO nRF52840 v1.1-eagle-import"
@@ -261,21 +262,21 @@ class _Parser:
         return token
 
 
-def _read_text(path):
+def _read_text(path, read_input):
     file_path = Path(path)
     try:
         if not file_path.is_file():
             raise EvidenceError(f"找不到 KiCad 文件：{file_path.name}")
-        return file_path.read_text(encoding="utf-8-sig")
+        return read_input(file_path).decode("utf-8-sig")
     except EvidenceError:
         raise
     except (OSError, UnicodeError) as exc:
         raise EvidenceError(f"无法读取 KiCad 文件：{file_path.name}") from exc
 
 
-def _load(path, expect):
+def _load(path, expect, read_input):
     try:
-        tree = _Parser(_read_text(path)).parse()
+        tree = _Parser(_read_text(path, read_input)).parse()
     except ValueError as exc:
         raise EvidenceError(f"KiCad 文件格式无效：{Path(path).name}（{exc}）") from exc
     if not isinstance(tree, list) or not tree or tree[0] != expect:
@@ -491,38 +492,36 @@ def _sheet_paths(tree, directory):
         name = _properties(sheet).get("Sheetfile")
         if not name:
             continue
-        paths.append((directory / name).resolve())
+        paths.append(directory / name)
     return paths
 
 
-def _load_symbols(schematic_path):
+def _load_symbols(schematic_path, read_input):
     pending = [Path(schematic_path)]
-    seen = set()
+    seen = {}
     symbols = []
     while pending:
         path = pending.pop()
         try:
-            key = str(path.resolve())
-        except OSError as exc:
+            key = path.resolve()
+        except (OSError, RuntimeError) as exc:
             raise EvidenceError(f"无法读取 KiCad 文件：{path.name}") from exc
         if key in seen:
             continue
         if len(seen) >= 8:
             raise EvidenceError("原理图子图过多")
-        seen.add(key)
-        tree = _load(path, "kicad_sch")
+        seen[key] = path
+        tree = _load(path, "kicad_sch", read_input)
         libraries = _libraries(tree)
         for node in _placed_symbols(tree):
             record = _symbol_record(node, libraries)
             if record is not None:
                 symbols.append(record)
-        found = {item["uuid"] for item in symbols}
-        if any(part["uuid"] not in found for part in _PARTS.values()):
-            for sheet in _sheet_paths(tree, path.parent):
-                if not sheet.is_file():
-                    raise EvidenceError(f"找不到原理图子图：{sheet.name}")
-                pending.append(sheet)
-    return symbols
+        for sheet in _sheet_paths(tree, path.parent):
+            if not sheet.is_file():
+                raise EvidenceError(f"找不到原理图子图：{sheet.name}")
+            pending.append(sheet)
+    return symbols, list(seen.values())
 
 
 def _pad_record(node):
@@ -770,8 +769,14 @@ def read_sense_hardware(pcb_path, schematic_path):
     ``fitted`` is True, False for DNP, or None when exclude-from-BOM is the only
     population evidence. Resistor values are the strings stored on the board.
     """
-    board = _load(pcb_path, "kicad_pcb")
-    symbols = _load_symbols(schematic_path)
+    hardware, _ = read_sense_hardware_with_files(pcb_path, schematic_path)
+    return hardware
+
+
+def read_sense_hardware_with_files(pcb_path, schematic_path, *, read_input=_read_input) -> tuple[dict, list[Path]]:
+    """Return the hardware and the paths of the root schematic and all its sheets."""
+    board = _load(pcb_path, "kicad_pcb", read_input)
+    symbols, sheets = _load_symbols(schematic_path, read_input)
     footprints = _footprints(board)
     nets = _net_table(board)
-    return {ref: _assemble(ref, symbols, footprints, nets) for ref in _ORDER}
+    return {ref: _assemble(ref, symbols, footprints, nets) for ref in _ORDER}, sheets

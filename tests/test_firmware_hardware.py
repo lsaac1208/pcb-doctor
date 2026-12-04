@@ -1,12 +1,15 @@
 """Offline checks for Seeed XIAO nRF52840 Sense v1.1 hardware evidence."""
 
 from decimal import Decimal
+import hashlib
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from pcb_doctor import EvidenceError, read_ohms
-from pcb_doctor.firmware_hardware import _PARTS, read_sense_hardware
+from pcb_doctor.firmware_check import MAX_INPUT_BYTES, check_firmware
+from pcb_doctor.firmware_hardware import _PARTS, read_sense_hardware, read_sense_hardware_with_files
 
 
 ROOT_UUID = "81b393ae-8f17-4e49-9787-e59079300a1e"
@@ -231,6 +234,42 @@ class FirmwareHardwareTests(unittest.TestCase):
         direct = self.read()
         via_root = self.read(follow_sheet=True)
         self.assertEqual(via_root, direct)
+
+    def test_nested_sheet_paths_are_hashed_and_rechecked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            board, root = _write(tmp, follow_sheet=True)
+            child = root.with_name("sheet.kicad_sch")
+            middle = root.with_name("middle.kicad_sch")
+            middle.write_text(_emit_root(child.name), encoding="utf-8")
+            root.write_text(_emit_root(middle.name), encoding="utf-8")
+            hardware, sheets = read_sense_hardware_with_files(board, root)
+            self.assertEqual(hardware, read_sense_hardware(board, child))
+            self.assertEqual(sheets, [root, middle, child])
+            report = check_firmware(tmp, board, root)
+            for sheet in (middle, child):
+                self.assertEqual(report["files"][f"schematic:{sheet.name}"], {
+                    "path": str(sheet), "sha256": hashlib.sha256(sheet.read_bytes()).hexdigest(),
+                })
+
+            def read_then_modify(*args, **kwargs):
+                result = read_sense_hardware_with_files(*args, **kwargs)
+                with child.open("ab") as stream:
+                    stream.write(b"\n")
+                return result
+
+            with patch("pcb_doctor.firmware_hardware.read_sense_hardware_with_files", side_effect=read_then_modify):
+                changed = check_firmware(tmp, board, root)
+            self.assertEqual(changed["status"], "unknown")
+            item, = changed["checks"]
+            self.assertEqual(item["id"], "FW-INPUT-CHANGED")
+            self.assertIn(f"schematic:{child.name}", item["message"])
+
+            with child.open("wb") as stream:
+                stream.truncate(MAX_INPUT_BYTES + 1)
+            oversized = check_firmware(tmp, board, root)
+            item = next(c for c in oversized["checks"] if c["id"] == "FW-EVIDENCE-HARDWARE")
+            self.assertEqual((oversized["status"], item["status"]), ("unknown", "unknown"))
+            self.assertIn(f"{child.name} 超过单文件大小上限", item["message"])
 
     def test_resistor_ohm_text_is_preserved(self):
         def mutate(model):

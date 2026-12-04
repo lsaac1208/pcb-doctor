@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 from pcb_doctor import EvidenceError
-from pcb_doctor.firmware_check import _bus_checks, _config, _image_check, _order_checks, _order_parts
+from pcb_doctor.firmware_check import MAX_INPUT_BYTES, _bus_checks, _config, _image_check, _order_checks, _order_parts
 from pcb_doctor.firmware_report import render_firmware_report
 
 
@@ -113,6 +113,7 @@ class FirmwareChecks(unittest.TestCase):
             self.assertEqual(cli.returncode, 1, cli.stderr or cli.stdout)
             report = json.loads(cli.stdout)
             self.assertEqual(report["status"], "fail")
+            self.assertEqual(report["completeness"], "partial")
             self.assertIn("FW-IMAGE", [r["id"] for r in report["checks"] if r["status"] == "fail"])
             self.assertTrue(any(r["status"] == "unknown" for r in report["checks"]))
             mcp = handle_message({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
@@ -148,9 +149,28 @@ class FirmwareChecks(unittest.TestCase):
                 part.setdefault("footprint", "PKG")
             hw["U3"]["fitted"] = None
             hw["R14"]["fitted"] = False
-            with patch("pcb_doctor.firmware_hardware.read_sense_hardware", return_value=hw):
+            with patch("pcb_doctor.firmware_hardware.read_sense_hardware_with_files", return_value=(hw, [sch])):
                 report = check_firmware(root, pcb, sch)
             by_id = {c["id"]: c for c in report["checks"]}
             self.assertEqual(by_id["FW-FIT-U1"]["status"], "pass")
             self.assertEqual(by_id["FW-FIT-U3"]["status"], "unknown")
             self.assertEqual(by_id["FW-FIT-R14"]["status"], "fail")
+
+    def test_oversized_inputs_are_unknown_and_completeness_tracks_supplied_files(self):
+        from pcb_doctor.firmware_check import check_firmware
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            names = {"config": ".config", "dts": "zephyr.dts", "pcb": "board.kicad_pcb",
+                     "schematic": "board.kicad_sch", "bom": "bom.csv", "referenceBin": "zephyr.bin",
+                     "image": "release.bin", "elf": "zephyr.elf",
+                     "header": "include/generated/zephyr/devicetree_generated.h"}
+            for name in names.values():
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with path.open("wb") as stream:
+                    stream.truncate(MAX_INPUT_BYTES + 1)
+            report = check_firmware(root, *(root / names[name] for name in ("pcb", "schematic", "bom", "image")))
+            self.assertEqual((report["status"], report["completeness"], report["files"]), ("unknown", "full", {}))
+            self.assertEqual({c["evidence"]["stage"] for c in report["checks"]}, set(names))
+            self.assertTrue(all("大小上限" in c["message"] for c in report["checks"]))

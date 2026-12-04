@@ -112,7 +112,7 @@ class AuditTests(unittest.TestCase):
         drift, = findings(report, "R-BOM-SYNC", "fail")
         self.assertEqual(set(drift["evidence"]["discrepancies"]["effectiveBom"]), {"Footprint", "Supplier Part"})
 
-    def test_power_capacitor_not_drawn_and_missing_trace(self):
+    def test_power_capacitor_not_drawn(self):
         data = load(POWER / "healthy.json")
         data["netlist"]["components"] = {
             key: value for key, value in data["netlist"]["components"].items()
@@ -120,13 +120,29 @@ class AuditTests(unittest.TestCase):
         }
         data["basisBom"] = "\n".join(line for line in data["basisBom"].splitlines() if "\tC3\t" not in line)
         data["effectiveBom"] = data["basisBom"]
-        components(data)["U2"]["props"].pop("Datasheet")
         report = audit(data)
         absent, = findings(report, "R-PWR-DECOUP", "fail")
         self.assertEqual(absent["evidence"]["capacitors"], [])
         self.assertFalse(absent["fixable"])
-        trace, = findings(report, "R-BOM-SYNC", "fail")
-        self.assertEqual((trace["id"], trace["severity"]), ("BOM-TRACE-U2", "warning"))
+
+    def test_bom_trace_datasheet_is_informational_with_valid_part_number(self):
+        for missing_part, missing_datasheet in ((False, True), (True, False), (True, True)):
+            with self.subTest(missing_part=missing_part, missing_datasheet=missing_datasheet):
+                data = load(POWER / "healthy.json")
+                props = components(data)["U2"]["props"]
+                if missing_part:
+                    props["Supplier Part"] = ""
+                if missing_datasheet:
+                    props.pop("Datasheet")
+                report = audit(data)
+                trace = next(check for check in report["checks"] if check["id"] == "BOM-TRACE-U2")
+                if missing_part:
+                    self.assertEqual((trace["status"], trace["severity"]), ("fail", "warning"))
+                    self.assertIn("缺少有效的立创料号", trace["message"])
+                    self.assertIn("、Datasheet" if missing_datasheet else "已记录 Datasheet", trace["message"])
+                else:
+                    self.assertEqual((trace["status"], trace["severity"], trace["fixHint"]), ("pass", "info", ""))
+                    self.assertEqual((report["status"], report["healthScore"]), ("pass", 100))
 
     def test_two_pin_power_header_does_not_supply_decoupling(self):
         data = load(POWER / "healthy.json")

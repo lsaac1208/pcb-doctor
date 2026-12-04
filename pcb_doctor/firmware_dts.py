@@ -1,11 +1,13 @@
 """Extract IMU wiring from the final Zephyr DTS for the XIAO BLE Sense."""
 
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from . import EvidenceError
+from .firmware_check import _check_input_size
 
 
-def _read_tree(path, dtlib):
+def _read_tree(path, dtlib, data):
     # dtlib 0.0.2 opens the main file directly. Both /include/ and /incbin/
     # go through _open. Keep restrictions local to this parser instance.
     class FinalDT(dtlib.DT):
@@ -26,7 +28,15 @@ def _read_tree(path, dtlib):
                 raise EvidenceError("Expected final zephyr.dts without source overlay directives")
             return token
 
-    return FinalDT(str(path))
+    if data is None:
+        _check_input_size(path)
+        return FinalDT(str(path))
+
+    # dtlib 0.0.2 needs a filename even when the original bytes have already been read.
+    with TemporaryDirectory() as directory:
+        snapshot = Path(directory) / path.name
+        snapshot.write_bytes(data)
+        return FinalDT(str(snapshot))
 
 
 def _required(node, name):
@@ -121,18 +131,20 @@ def _twim_pins(bus):
     return pins
 
 
-def read_sense_i2c(dts_path):
+def read_sense_i2c(dts_path, *, data=None):
     """Return the enabled sensor and TWIM paths, 7-bit address, SDA and SCL."""
     try:
         from devicetree import dtlib
     except ImportError as exc:
-        raise EvidenceError("Reading zephyr.dts requires the optional devicetree==0.0.2 dependency") from exc
+        raise EvidenceError(
+            "读取 zephyr.dts 需要可选依赖 devicetree==0.0.2，请运行 python -m pip install '.[firmware]'。"
+        ) from exc
 
     path = Path(dts_path)
     if path.suffix.lower() in (".overlay", ".dtso", ".dtsi"):
         raise EvidenceError("Use the final zephyr.dts build output instead of a source fragment or overlay")
     try:
-        tree = _read_tree(path, dtlib)
+        tree = _read_tree(path, dtlib, data)
         if not _compatible(tree.root, "seeed,xiao-ble-sense"):
             raise EvidenceError("Expected root compatible seeed,xiao-ble-sense")
         sensor = _sensor(tree)

@@ -71,6 +71,7 @@ class PCBSyncTests(unittest.TestCase):
         self.assertEqual(connector["pads"]["A1B12"], ["GND"])
         self.assertEqual(connector["pads"]["13"], ["GND"])
         self.assertEqual(connector["pads"]["A8"], [])
+        self.assertEqual(connector["padCount"], 16)
         self.assertEqual(connector["padConflicts"], [])
         report = self.check()
         self.assertEqual((report["schema"], report["status"], report["exitCode"], report["healthScore"]),
@@ -132,6 +133,35 @@ class PCBSyncTests(unittest.TestCase):
         self.assertEqual(parse_epcb2(self.board)["componentCount"], 0)
         self.append(log_line("COMPONENT", "a", "{}", suffix=""))
         self.assertEqual(parse_epcb2(self.board)["componentCount"], 1)
+
+    def test_zero_pad_process_mark_passes_but_electrical_extras_fail(self):
+        self.append(record("COMPONENT", "mark", {}),
+                    record("ATTR", "mark-ref", {"parentId": "mark", "key": "Designator", "value": "U6"}))
+        mark = parse_epcb2(self.board)["components"]["U6"]
+        self.assertEqual((mark["padCount"], mark["pads"]), (0, {}))
+        report = self.check()
+        self.assertEqual((report["status"], report["healthScore"]), ("pass", 100))
+        item = next(c for c in report["checks"] if c["id"] == "PCB-SYNC-PROCESS-MARK-U6")
+        self.assertEqual((item["status"], item["severity"]), ("pass", "info"))
+
+        self.append(record("PAD", "p1", {"parentId": "mark", "num": "1"}))
+        mark = parse_epcb2(self.board)["components"]["U6"]
+        self.assertEqual((mark["padCount"], mark["pads"]), (1, {}))
+        self.assertEqual([c["id"] for c in self.check()["checks"]], ["PCB-SYNC-EXTRA-U6"])
+
+        self.append(
+            record("PAD", "p2", {"parentId": "mark", "num": "1"}),
+            record("PAD_NET", pad_record_id("mark", "1", "p1"), {"padNet": ""}),
+            record("COMPONENT", "linked", {"attrs": {"Unique ID": "gge123"}}),
+            record("ATTR", "linked-ref", {"parentId": "linked", "key": "Designator", "value": "U7"}),
+            record("COMPONENT", "probe", {}),
+            record("ATTR", "probe-ref", {"parentId": "probe", "key": "Designator", "value": "TP1"}),
+        )
+        mark = parse_epcb2(self.board)["components"]["U6"]
+        self.assertEqual((mark["padCount"], mark["pads"]), (2, {"1": []}))
+        self.assertEqual({(c["id"], c["status"], c["severity"]) for c in self.check()["checks"]}, {
+            (f"PCB-SYNC-EXTRA-{ref}", "fail", "warning") for ref in ("U6", "U7", "TP1")
+        })
 
     def test_missing_parts_footprints_and_pcb_only_refs_are_scored(self):
         self.append(record("COMPONENT", "pcb-only", {}),

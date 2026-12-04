@@ -3,6 +3,7 @@
 from collections import defaultdict
 import json
 from pathlib import Path
+import re
 from typing import Optional
 
 from . import EvidenceError, SCHEMA, bom_items
@@ -10,11 +11,13 @@ from .repair import build_plan
 from .rules import REPORT_SCHEMA
 
 
-PCB_RECORD_TYPES = {"LAYER", "COMPONENT", "ATTR", "PAD_NET", "NET"}
+PCB_RECORD_TYPES = {"LAYER", "COMPONENT", "ATTR", "PAD", "PAD_NET", "NET"}
 
 
 def _pcb_records(path):
     records = {}
+    footprint_pads = defaultdict(set)
+    footprint_uuid = None
     pcb_found = in_pcb = False
     pcb_uuid = None
     line_number = 0
@@ -29,12 +32,14 @@ def _pcb_records(path):
                 kind = head["type"]
                 if not isinstance(kind, str) or not kind:
                     raise ValueError("记录类型无效")
-                if kind != "DOCHEAD" and (not in_pcb or kind not in PCB_RECORD_TYPES):
+                if (kind != "DOCHEAD" and not (in_pcb and kind in PCB_RECORD_TYPES)
+                        and not (footprint_uuid and kind == "PAD")):
                     continue
                 inner = inner.removesuffix("|").strip()
                 data = json.loads(inner) if inner else None
                 if kind == "DOCHEAD":
                     in_pcb = data["docType"] == "PCB"
+                    footprint_uuid = _text(data.get("uuid")) if data["docType"] == "FOOTPRINT" else None
                     if in_pcb:
                         uuid = data.get("uuid")
                         if pcb_found and (not uuid or pcb_uuid != uuid):
@@ -44,6 +49,14 @@ def _pcb_records(path):
                 record_id = head["id"]
                 if not isinstance(record_id, str) or not record_id:
                     raise ValueError("记录 ID 无效")
+                if footprint_uuid:
+                    if data is None or data == "":
+                        footprint_pads[footprint_uuid].discard(record_id)
+                    elif isinstance(data, dict):
+                        footprint_pads[footprint_uuid].add(record_id)
+                    else:
+                        raise ValueError("焊盘载荷必须为对象、空字符串或 null")
+                    continue
                 key = kind, record_id
                 if data is None or data == "":
                     records.pop(key, None)
@@ -59,7 +72,7 @@ def _pcb_records(path):
         raise EvidenceError(f"{path.name} 第 {line_number} 行 PCB 日志格式无效：{error}") from error
     if not pcb_found:
         raise EvidenceError(f"{path.name} 中没有 PCB 文档，工程 PCB 文件可能仍是空骨架。")
-    return records
+    return records, footprint_pads
 
 
 def _text(value):
@@ -80,10 +93,11 @@ def _composite_id(kind, record_id, size):
 def parse_epcb2(epcb2_path: Path) -> dict:
     """Replay live PCB records and index placed components by designator."""
     path = Path(epcb2_path)
-    records = _pcb_records(path)
+    records, footprint_pads = _pcb_records(path)
     layers, placements = {}, {}
     attributes = defaultdict(dict)
     pad_nets = defaultdict(lambda: defaultdict(set))
+    pad_elements = defaultdict(set)
     nets = set()
     pad_count = 0
     for (kind, record_id), data in records.items():
@@ -99,8 +113,12 @@ def parse_epcb2(epcb2_path: Path) -> dict:
                 key = data.get("key")
                 if key in ("Designator", "Footprint"):
                     attributes[data["parentId"]][key] = _text(data.get("value"))
+            elif kind == "PAD":
+                component_id = _text(data.get("parentId") or data.get("componentId"))
+                if component_id:
+                    pad_elements[component_id].add(record_id)
             elif kind == "PAD_NET":
-                _, component_id, number, _ = _composite_id(kind, record_id, 4)
+                _, component_id, number, element = _composite_id(kind, record_id, 4)
                 if not isinstance(component_id, str) or not component_id or type(number) not in (str, int):
                     raise ValueError("焊盘所属器件或编号无效")
                 net = _text(data["padNet"])
@@ -108,6 +126,7 @@ def parse_epcb2(epcb2_path: Path) -> dict:
                 if net.strip():
                     pad.add(net)
                     nets.add(net)
+                pad_elements[component_id].add(element if isinstance(element, str) and element else record_id)
                 pad_count += 1
             elif kind == "NET":
                 _, name = _composite_id(kind, record_id, 2)
@@ -128,11 +147,12 @@ def parse_epcb2(epcb2_path: Path) -> dict:
         try:
             layer_id = data.get("layerId")
             layer = layers.get(layer_id, {})
+            footprint = attrs.get("Footprint", "")
             pads = {number: sorted(names) for number, names in sorted(pad_nets.get(component_id, {}).items())}
             components[ref] = {
                 "id": component_id,
                 "uniqueId": _text(data.get("attrs", {}).get("Unique ID")),
-                "footprintUuid": attrs.get("Footprint", ""),
+                "footprintUuid": footprint,
                 "x": float(data.get("x", 0)),
                 "y": float(data.get("y", 0)),
                 "angle": float(data.get("angle", 0)),
@@ -140,6 +160,7 @@ def parse_epcb2(epcb2_path: Path) -> dict:
                 "layerName": layer.get("name", ""),
                 "layerType": layer.get("type", ""),
                 "pads": pads,
+                "padCount": len(pad_elements[component_id] | footprint_pads[footprint]),
                 "padConflicts": [number for number, names in pads.items() if len(names) > 1],
             }
         except (ValueError, TypeError, AttributeError, OverflowError) as error:
@@ -154,6 +175,12 @@ def parse_epcb2(epcb2_path: Path) -> dict:
         "components": dict(sorted(components.items())),
         "duplicateDesignators": sorted(duplicates),
     }
+
+
+def is_process_mark(ref, component):
+    return (isinstance(component, dict) and component.get("padCount", 0) == 0
+            and not component.get("pads") and not component.get("uniqueId")
+            and not re.fullmatch(r"TP\d+", ref, re.I))
 
 
 def inspect_project_pcb(project_eprj3: Path, pcb_name: Optional[str] = None) -> dict:
@@ -359,6 +386,11 @@ def check_pcb_sync(evidence: dict, project_eprj3: Path, *, pcb_name: Optional[st
                                    f"{ref} 在当前变体中不装配，PCB 仍保留其焊盘。",
                                    severity="info", target={"designator": ref}))
         for ref in sorted(placed.keys() - schematic.keys()):
+            if is_process_mark(ref, placed[ref]):
+                checks.append(_finding(f"PROCESS-MARK-{ref}", f"{ref} 工艺/丝印标记", "pass",
+                                       f"PCB 位号 {ref} 为零焊盘工艺/丝印标记（无电气焊盘且无原理图关联），不计为同步冲突。",
+                                       severity="info", target={"designator": ref}))
+                continue
             checks.append(_finding(f"EXTRA-{ref}", f"{ref} 为 PCB 多余器件", "fail",
                                    f"PCB 器件 {ref} 未出现在原理图网表中。",
                                    severity="warning", target={"designator": ref}))

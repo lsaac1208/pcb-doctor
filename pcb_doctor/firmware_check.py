@@ -3,13 +3,16 @@
 import csv
 import hashlib
 import io
+import os
 import re
+import stat
 from pathlib import Path
 
 from . import EvidenceError, read_ohms
 from .order_bom import read_order_bom
 
 
+MAX_INPUT_BYTES = 32 * 1024 * 1024
 SCOPE = "XIAO nRF52840 Sense v1.1 · 板载 LSM6DS3TR-C 的 I²C 连接、地址、上拉和装配"
 # Nordic nRF52840 Product Specification, aQFN73 ball assignments.
 # Additional pins require an independently checked GPIO-to-ball mapping.
@@ -17,6 +20,23 @@ BALLS = {"P0.07": "M2", "P0.27": "H2", "P0.04": "J1", "P0.05": "K2"}
 DRIVERS = ("CONFIG_I2C", "CONFIG_I2C_NRFX_TWIM", "CONFIG_SENSOR", "CONFIG_LSM6DSL")
 ST = "https://www.st.com/resource/en/datasheet/lsm6ds3tr-c.pdf"
 NORDIC = "https://docs.nordicsemi.com/bundle/ps_nrf52840/page/pin.html"
+
+
+def _check_input_size(path):
+    info = path.stat()
+    if not stat.S_ISREG(info.st_mode):
+        raise EvidenceError(f"{path.name} 必须是普通文件。")
+    if info.st_size > MAX_INPUT_BYTES:
+        raise EvidenceError(f"{path.name} 超过单文件大小上限 {MAX_INPUT_BYTES} 字节。")
+
+
+def _read_input(path):
+    _check_input_size(path)
+    with path.open("rb") as stream:
+        data = stream.read(MAX_INPUT_BYTES + 1)
+    if len(data) > MAX_INPUT_BYTES:
+        raise EvidenceError(f"{path.name} 超过单文件大小上限 {MAX_INPUT_BYTES} 字节。")
+    return data
 
 
 def _check(rule, status, message, **evidence):
@@ -170,7 +190,7 @@ def _bus_checks(fw, hw):
 def check_firmware(build_dir, pcb_path, schematic_path, bom_path=None, image_path=None):
     """Read one Zephyr build/zephyr directory and a supported board revision."""
     from .firmware_dts import read_sense_i2c
-    from .firmware_hardware import read_sense_hardware
+    from .firmware_hardware import read_sense_hardware_with_files
 
     build_dir = Path(build_dir)
     paths = {"dts": build_dir / "zephyr.dts", "config": build_dir / ".config",
@@ -182,27 +202,28 @@ def check_firmware(build_dir, pcb_path, schematic_path, bom_path=None, image_pat
                      header=build_dir / "include/generated/zephyr/devicetree_generated.h")
     files, checks = {}, []
     report = {"schema": "pcb-doctor/firmware-check/v1", "scope": SCOPE, "files": files, "checks": checks,
+              "completeness": "full" if bom_path is not None and image_path is not None else "partial",
               "orderBom": "supplied" if bom_path is not None else "not-supplied",
               "releaseImage": "supplied" if image_path is not None else "not-supplied",
               "limits": ["装配检查覆盖 U1、U3、R14、R15，发单 BOM 核对位号、器件值与封装，以及 U3 已填的制造商型号。",
                          "焊盘网络反映设计连接。供电时序、总线电气性能与板上响应需独立验证。"]}
 
-    def evaluate(label, operation, *args):
+    def evaluate(label, operation, *args, **kwargs):
         try:
-            return operation(*args)
+            return operation(*args, **kwargs)
         except (EvidenceError, OSError, UnicodeError, csv.Error, KeyError) as exc:
             checks.append(_check("EVIDENCE-" + label, "unknown", f"无法完成核验：{exc}", stage=label))
             return None
 
     inputs = {}
     for name, path in paths.items():
-        data = evaluate(name, path.read_bytes)
+        data = evaluate(name, _read_input, path)
         if data is not None:
             inputs[name] = data
             files[name] = {"path": str(path), "sha256": hashlib.sha256(data).hexdigest()}
     if "config" in inputs:
         checks.extend(evaluate("KCONFIG", _config, inputs["config"]) or [])
-    fw = evaluate("DTS", read_sense_i2c, paths["dts"]) if "dts" in inputs else None
+    fw = evaluate("DTS", read_sense_i2c, paths["dts"], data=inputs["dts"]) if "dts" in inputs else None
     if fw is not None:
         report["firmware"] = fw
     if "image" in inputs and "referenceBin" in inputs:
@@ -216,8 +237,25 @@ def check_firmware(build_dir, pcb_path, schematic_path, bom_path=None, image_pat
         checks.append(check_linked_pins(inputs["elf"], inputs["header"], inputs["referenceBin"], fw))
         checks.append(check_linked_sensor(inputs["elf"], inputs["header"], fw))
     if {"pcb", "schematic"} <= inputs.keys():
-        hw = evaluate("HARDWARE", read_sense_hardware, paths["pcb"], paths["schematic"])
-        if hw is not None:
+        hardware_inputs = {paths[name]: inputs[name] for name in ("pcb", "schematic")}
+        sheet_digests = {}
+
+        def read_hardware_input(path):
+            if path in hardware_inputs:
+                return hardware_inputs[path]
+            payload = _read_input(path)
+            sheet_digests[path] = hashlib.sha256(payload).hexdigest()
+            return payload
+
+        result = evaluate("HARDWARE", read_sense_hardware_with_files, paths["pcb"], paths["schematic"],
+                          read_input=read_hardware_input)
+        sheets = result[1] if result is not None else sheet_digests
+        for sheet in sheets:
+            if sheet in sheet_digests:
+                relative = os.path.relpath(sheet, paths["schematic"].parent)
+                files[f"schematic:{relative}"] = {"path": str(sheet), "sha256": sheet_digests[sheet]}
+        if result is not None:
+            hw, _ = result
             for ref, part in hw.items():
                 fitted = part["fitted"]
                 if fitted is True:
@@ -234,14 +272,12 @@ def check_firmware(build_dir, pcb_path, schematic_path, bom_path=None, image_pat
                 order = evaluate("BOM", _order_parts, inputs["bom"])
                 if order is not None:
                     checks.extend(_order_checks(hw, order))
-    # The DTS and CAD parsers consume paths. Confirm they saw the same revision as the recorded digest.
-    for name in ("dts", "pcb", "schematic"):
-        if name not in inputs:
-            continue
+    # The parsers use the hashed bytes. Reject a report if any of its inputs changed during the check.
+    for name, entry in files.items():
         try:
-            if paths[name].read_bytes() == inputs[name]:
+            if hashlib.sha256(_read_input(Path(entry["path"]))).hexdigest() == entry["sha256"]:
                 continue
-        except OSError:
+        except (EvidenceError, OSError):
             pass
         checks[:] = [_check("INPUT-CHANGED", "unknown", f"核验期间输入文件发生变化：{name}。")]
         report.pop("firmware", None)

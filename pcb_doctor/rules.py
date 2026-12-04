@@ -300,16 +300,21 @@ def bom_checks(components, basis, effective, omissions):
         if ref in eligible:
             entries = [fields["Supplier Part"]]
             entries.extend(bom[ref]["Supplier Part"] for bom in (basis, effective) if ref in bom)
-            missing = []
-            if any(not re.fullmatch(r"C\d+", part) for part in entries):
-                missing.append("有效的立创料号")
-            if not str(props.get("Datasheet") or "").strip():
-                missing.append("Datasheet")
+            missing_part = any(not re.fullmatch(r"C\d+", part) for part in entries)
+            missing_datasheet = not str(props.get("Datasheet") or "").strip()
+            severity, status, hint = "warning", "pass", ""
+            if missing_part:
+                status = "fail"
+                suffix = "、Datasheet" if missing_datasheet else "（已记录 Datasheet）"
+                message = f"缺少有效的立创料号{suffix}。"
+                hint = "补充并核对元件库属性，重新导出 BOM。"
+            elif missing_datasheet:
+                severity = "info"
+                message = "已记录立创料号，但缺少 Datasheet 链接（仅作追溯提示，不阻断投板）。"
+            else:
+                message = "已记录立创料号和 Datasheet。"
             yield finding("R-BOM-SYNC", f"BOM-TRACE-{ref}", f"{ref} 物料追溯",
-                          "fail" if missing else "pass",
-                          f"缺少{'、'.join(missing)}。" if missing else "已记录立创料号和 Datasheet。",
-                          severity="warning", target=target, evidence=evidence,
-                          hint="补充并核对元件库属性，重新导出 BOM。" if missing else "")
+                          status, message, severity=severity, target=target, evidence=evidence, hint=hint)
 
 
 def audit(evidence, connector=None, ground="GND"):

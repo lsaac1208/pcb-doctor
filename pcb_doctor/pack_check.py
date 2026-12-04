@@ -13,6 +13,7 @@ import re
 from pathlib import Path
 
 from . import EvidenceError, bom_items
+from .pcb_sync import is_process_mark
 
 
 REPORT_SCHEMA = "pcb-doctor/report/v2"
@@ -168,7 +169,7 @@ def check_parsed_pack(evidence, parsed, path, *, cpl_error="", pcb_data=None):
     checks.append(_file_integrity(parsed, cpl_error))
     checks.append(_bom_integrity(assembly))
     checks.extend(_dnp_checks(parsed, assembly))
-    checks.extend(_sync_checks(parsed, assembly, source))
+    checks.extend(_sync_checks(parsed, assembly, source, pcb_data=pcb_data))
     if pcb_data is not None:
         checks.extend(_placement_checks(parsed, pcb_data))
     _finalize(report, checks)
@@ -602,7 +603,7 @@ def _netlist_convert(evidence: dict) -> tuple[dict | None, str]:
     return found, ""
 
 
-def _sync_checks(parsed: dict | None, assembly: dict, evidence: dict) -> list[dict]:
+def _sync_checks(parsed: dict | None, assembly: dict, evidence: dict, *, pcb_data=None) -> list[dict]:
     rule = "R-CPL-SYNC"
     if parsed is None or not assembly["ok"]:
         return [_make_check(
@@ -673,12 +674,23 @@ def _sync_checks(parsed: dict | None, assembly: dict, evidence: dict) -> list[di
                 hint=f"核对变体设置并重新导出有效 BOM 与贴片坐标。",
             ))
     known = set(assembly["effective"])
+    pcb_components = pcb_data.get("components") if isinstance(pcb_data, dict) else None
+    if not isinstance(pcb_components, dict):
+        pcb_components = {}
     seen = set()
     for row in parsed["rows"]:
         ref = row["designator"]
         if not ref or ref in known or ref in seen:
             continue
         seen.add(ref)
+        if ref not in omitted_set and is_process_mark(ref, pcb_components.get(ref)):
+            checks.append(_make_check(
+                rule, f"CPL-PROCESS-MARK-{ref}", f"{ref} 工艺/丝印标记", "pass",
+                f"贴片坐标含 PCB 工艺/丝印标记 {ref}（{_locate(row)}）。投板贴片前请确认该标记无需贴装。",
+                severity="info", target={"designator": ref},
+                evidence={"designator": ref, "line": row["line"], "layer": row["layer"]},
+            ))
+            continue
         checks.append(_make_check(
             rule, f"CPL-SYNC-GHOST-{ref}", f"{ref} 幽灵位号", "fail",
             f"贴片坐标含有效 BOM 中不存在的幽灵位号 {ref}（{_locate(row)}）。",

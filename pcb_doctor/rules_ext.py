@@ -1,6 +1,6 @@
 """Checks for common first-board circuit topologies."""
 
-from decimal import Decimal
+from decimal import Decimal, localcontext
 import re
 
 from .rules import GROUND_PIN, POWER_PIN, between, bom_evidence, bom_fields, pins, resistor_ohms
@@ -126,10 +126,11 @@ def _part_evidence(key, installed_key, refs, fitted, ref, components, basis, eff
 
 def _i2c_checks(components, basis, effective, omissions, terminals, connections, rails, resistors, ground):
     for net, attached in connections.items():
+        chip_pins = [(ref, pin) for ref, pin in attached if ref.startswith("U") and len(terminals[ref]) >= 3]
         if net == ground or net in rails or GROUND_PIN.fullmatch(net.upper()):
             # Dedicated SDA/SCL pins directly tied to a power rail or ground are hard bus shorts.
-            for ref, pin in attached:
-                if ref.startswith("U") and len(terminals[ref]) >= 3 and I2C_LABEL.fullmatch(pin["name"].upper()):
+            for ref, pin in chip_pins:
+                if ref not in omissions and I2C_LABEL.fullmatch(pin["name"].upper()):
                     kind = "供电轨" if net in rails else "地网络"
                     yield _finding(
                         "R-I2C-PULLUP", ref, pin, f"{ref}.{pin['number']} I²C 总线短接",
@@ -140,15 +141,14 @@ def _i2c_checks(components, basis, effective, omissions, terminals, connections,
                         identifier=f"I2C-PULLUP-{ref}.{pin['number']}",
                     )
             continue
-        bus_pins = [
-            (ref, pin) for ref, pin in attached
-            if ref.startswith("U") and len(terminals[ref]) >= 3
-            and (I2C_LABEL.fullmatch(pin["name"].upper())
-                 or {"SDA", "SCL"}.intersection(_tokens(pin["name"])))
-        ]
-        if not bus_pins and not {"SDA", "SCL"}.intersection(_tokens(net)) and not I2C_LABEL.fullmatch(net.upper()):
+        bus_pins = [(ref, pin) for ref, pin in chip_pins if ref not in omissions
+                    and (I2C_LABEL.fullmatch(pin["name"].upper())
+                         or {"SDA", "SCL"}.intersection(_tokens(pin["name"])))]
+        if not bus_pins and ({"SDA", "SCL"}.intersection(_tokens(net)) or I2C_LABEL.fullmatch(net.upper())):
+            bus_pins = [(ref, pin) for ref, pin in (chip_pins or attached) if ref not in omissions]
+        if not bus_pins:
             continue
-        ref, pin = (bus_pins or attached)[0]
+        ref, pin = bus_pins[0]
         candidates = _pullups(resistors, net, rails)
         fitted = [part for part in candidates if part in effective]
         selected = None
@@ -158,17 +158,32 @@ def _i2c_checks(components, basis, effective, omissions, terminals, connections,
         if fitted:
             values = {part: _resistance(effective[part]["Value"]) for part in fitted}
             zero = next((part for part, ohms in values.items() if ohms == 0), None)
-            valid = next((part for part, ohms in values.items() if ohms is not None and 1_000 <= ohms <= 22_000), None)
+            valid_ohms = [ohms for ohms in values.values() if ohms is not None and ohms > 0]
             unknown = next((part for part, ohms in values.items() if ohms is None), None)
-            selected = zero or valid or unknown or fitted[0]
+            selected = zero or fitted[0]
             if zero:
                 message = f"{zero} 将 {net} 直接短接到供电轨。"
-            elif valid:
-                status, message, hint = "pass", f"{net} 已装配有效上拉电阻 {valid}。", ""
-            elif unknown:
+            elif not valid_ohms:
+                selected = unknown
                 status, message = "unknown", f"无法核验 {unknown} 的上拉阻值。"
             else:
-                severity, message = "warning", f"{net} 上已装配的上拉电阻超出 1–22 kΩ。"
+                multiple = len(valid_ohms) > 1
+                if multiple:
+                    # Guard digits keep exact 1 kΩ and 22 kΩ combinations inside the limits.
+                    with localcontext() as context:
+                        context.prec += 8
+                        eq = Decimal(1) / sum(Decimal(1) / ohms for ohms in valid_ohms)
+                    eq = +eq
+                else:
+                    eq = valid_ohms[0]
+                if eq < 1_000 or (eq > 22_000 and (multiple or not unknown)):
+                    kind = "并联等效阻值" if multiple else "阻值"
+                    severity, message = "warning", f"{net} 上已装配的上拉电阻{kind}超出 1–22 kΩ（{eq:.4g} Ω）。"
+                elif unknown:
+                    selected = unknown
+                    status, message = "unknown", f"无法核验 {unknown} 的上拉阻值。"
+                else:
+                    status, message, hint = "pass", f"{net} 已装配有效上拉电阻 {'、'.join(fitted)}。", ""
         elif candidates:
             for part in candidates:
                 if _restorable(part, components, basis, omissions):
@@ -312,7 +327,8 @@ def _reset_checks(components, basis, effective, omissions, terminals, connection
                 yield _finding("R-MCU-RESET", ref, pin, title, "fail", msg,
                                evidence=evidence, hint=hint, restore=restore)
                 continue
-            zero_pullup = next((part for part in fitted if _resistance(effective[part]["Value"]) == 0), None)
+            values = {part: _resistance(effective[part]["Value"]) for part in fitted}
+            zero_pullup = next((part for part, ohms in values.items() if ohms == 0), None)
             if zero_pullup:
                 yield _finding(
                     "R-MCU-RESET", ref, pin, title, "fail",
@@ -320,9 +336,15 @@ def _reset_checks(components, basis, effective, omissions, terminals, connection
                     severity="warning", evidence=evidence, hint="替换为 4.7–100 kΩ 复位上拉电阻，保留外部复位能力。",
                 )
                 continue
-            if fitted or caps or peers:
+            valid_pullup = any(ohms is not None and ohms > 0 for ohms in values.values())
+            cap_values = [_capacitance_pf(effective[cap]["Value"]) for cap in caps]
+            valid_cap = any(pf is not None and pf > 0 for pf in cap_values)
+            if valid_pullup or valid_cap or peers:
                 yield _finding("R-MCU-RESET", ref, pin, title, "pass", f"{net} 已连接外部复位电路。",
                                severity="warning", evidence=evidence)
+            elif fitted:
+                yield _finding("R-MCU-RESET", ref, pin, title, "unknown", f"无法核验 {net} 的复位上拉阻值。",
+                               severity="warning", evidence=evidence, hint=hint)
 
 
 def _led_checks(components, basis, effective, omissions, terminals, rails, resistors, ground):
@@ -360,10 +382,13 @@ def _led_checks(components, basis, effective, omissions, terminals, rails, resis
         if fitted:
             values = {part: _resistance(effective[part]["Value"]) for part in fitted}
             zero = next((part for part, ohms in values.items() if ohms == 0), None)
-            selected = zero or fitted[0]
+            low = next((part for part, ohms in values.items() if ohms is not None and 0 < ohms < 22), None)
+            selected = zero or low or fitted[0]
             if zero:
                 severity, message = "critical", f"{zero} 为 0 Ω，无法限制 {ref} 的电流。"
-            elif all(ohms is not None and ohms > 0 for ohms in values.values()):
+            elif low:
+                message = f"{low} 的串联限流阻值过低（{values[low]} Ω，低于 22 Ω），无法可靠限制 {ref} 的电流。"
+            elif all(ohms is not None and ohms >= 22 for ohms in values.values()):
                 status, message, hint = "pass", f"{ref} 已装配串联限流电阻 {selected}。", ""
             else:
                 status, message = "unknown", f"无法核验 {ref} 的串联限流阻值。"
@@ -371,7 +396,7 @@ def _led_checks(components, basis, effective, omissions, terminals, rails, resis
             for part in missing:
                 if _restorable(part, components, basis, omissions):
                     ohms = _resistance(basis[part]["Value"])
-                    if ohms is not None and ohms > 0:
+                    if ohms is not None and ohms >= 22:
                         restore = part
                         break
             selected = restore or missing[0]

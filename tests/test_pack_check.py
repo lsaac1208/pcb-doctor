@@ -223,6 +223,35 @@ class GateTests(unittest.TestCase):
         ghosts = checks(report, "R-CPL-SYNC", "fail")
         self.assertTrue(any(item["target"].get("designator") == "R2" for item in ghosts))
 
+    def test_pcb_evidence_distinguishes_zero_pad_mark_from_ghost(self):
+        evidence = load_evidence("basis.json")
+        placements = {
+            "J1": {"angle": 180, "layerType": "TOP"},
+            "R1": {"angle": 90, "layerType": "TOP"},
+            "R2": {"angle": 90, "layerType": "TOP"},
+        }
+        mark = {"angle": 0, "layerType": "BOTTOM", "padCount": 0, "pads": {}, "uniqueId": ""}
+        with tempfile.TemporaryDirectory() as directory:
+            path = write_cpl(directory, "mark.csv", ["Designator", "Mid X", "Mid Y", "Layer", "Rotation"], [
+                ["J1", "23.5mm", "12mm", "Top", "180"],
+                ["R1", "10.16mm", "8.255mm", "Top", "90"],
+                ["R2", "10.16mm", "15.24mm", "Top", "90"],
+                ["U6", "1mm", "2mm", "Bottom", "0"],
+            ])
+            for extra in (mark, dict(mark, padCount=1), dict(mark, pads={"1": []}), dict(mark, uniqueId="gge99"), None):
+                with self.subTest(extra=extra):
+                    components = dict(placements)
+                    if extra is not None:
+                        components["U6"] = extra
+                    report = check_production_pack(evidence, path, pcb_data={"components": components})
+                    item, = [c for c in checks(report, "R-CPL-SYNC") if c["target"].get("designator") == "U6"]
+                    verdict = (item["id"], item["status"], item["severity"])
+                    if extra is mark:
+                        self.assertEqual(verdict, ("CPL-PROCESS-MARK-U6", "pass", "info"))
+                        self.assertEqual((report["status"], report["healthScore"]), ("pass", 100))
+                    else:
+                        self.assertEqual(verdict, ("CPL-SYNC-GHOST-U6", "fail", "critical"))
+
     def test_removed_dnp_part_still_passes(self):
         with tempfile.TemporaryDirectory() as directory:
             path = write_cpl(
