@@ -87,7 +87,24 @@ EVIDENCE_FIELDS = (
     ("connectedDevices", "复位关联器件"),
     ("seriesResistors", "候选串联限流电阻"),
     ("installedSeriesResistors", "已装配串联限流电阻"),
+    ("mustFit", "必须装配"),
+    ("mustOmit", "必须不装配"),
+    ("requiredChecks", "必过门禁"),
+    ("firmwareAddress", "固件地址"),
+    ("hardwareAddress", "硬件地址"),
+    ("strapPins", "地址绑定位"),
+    ("bus", "总线"),
+    ("protocol", "协议"),
+    ("equivalentOhms", "等效电阻"),
+    ("completeness", "完整性"),
+    ("missingStages", "缺失阶段"),
 )
+
+INTENT_LABELS = {
+    "mustFit": "必须装配",
+    "mustOmit": "必须不装配",
+    "requiredChecks": "必过门禁",
+}
 
 __all__ = ["render_html_report"]
 
@@ -268,7 +285,28 @@ def rows_from_mapping(mapping: dict) -> list:
     return rows
 
 
+def intent_requirement_label(value) -> str:
+    text = textify(value, fallback="")
+    return INTENT_LABELS.get(text, text or "—")
+
+
+def intent_requirement_line(item: dict) -> str:
+    parts = [
+        intent_requirement_label(item.get("requirement")),
+        textify(item.get("key"), fallback="—"),
+        textify(item.get("status"), fallback="—"),
+    ]
+    reason = textify(item.get("reason"), fallback="")
+    if reason:
+        parts.append(reason)
+    return " · ".join(parts)
+
+
 def format_evidence(label: str, key, value) -> dict:
+    if key == "requirements" and isinstance(value, list):
+        lines = [intent_requirement_line(item) for item in value if isinstance(item, dict)]
+        if lines:
+            return {"label": "场景要求" if label in {"requirements", "字段"} else label, "value": "；".join(lines), "href": ""}
     if is_url_key(key):
         raw_url = coerce_url_value(value)
         if raw_url is None:
@@ -582,8 +620,7 @@ def render_order_scope(report) -> str:
             continue
         body.append(f"<h3>{label} · {h(intent.get('name', ''))} · {h(intent.get('status', ''))}</h3><ul>")
         for item in records(intent, "requirements"):
-            body.append(f"<li>{h(item.get('requirement', ''))} · {h(item.get('key', ''))} · "
-                        f"{h(item.get('status', ''))} · {h(item.get('reason', ''))}</li>")
+            body.append(f"<li>{h(intent_requirement_line(item))}</li>")
         body.append("</ul>")
         blocked = records(intent, "blockedRepairs")
         if blocked:

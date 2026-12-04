@@ -26,6 +26,7 @@ REQUIRED_FIELDS = (
 )
 MENU_ITEMS = (
     ("quickAudit", "一键首板快速体检"),
+    ("orderCheck", "核对发单混包"),
     ("exportSnapshot", "导出取证快照 JSON（供 CLI / MCP 复验）"),
     ("about", "关于 PCB Doctor"),
 )

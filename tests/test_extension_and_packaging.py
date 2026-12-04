@@ -254,7 +254,7 @@ class ExtensionAndPackagingTests(unittest.TestCase):
         data = parse_toml(PYPROJECT.read_text(encoding="utf-8"))
         project = data["project"]
         self.assertEqual(project["name"], "pcb-doctor")
-        self.assertEqual(project["version"], "0.5.0")
+        self.assertEqual(project["version"], "0.6.0")
         self.assertEqual(project["requires-python"], ">=3.9")
         self.assertEqual(project["license"], {"text": "MIT"})
         self.assertEqual(project["dependencies"], [])
@@ -306,7 +306,9 @@ class ExtensionAndPackagingTests(unittest.TestCase):
                 manifest = json.loads(archive.read("extension.json"))
                 source = archive.read("dist/index.js").decode("utf-8")
             self.assertEqual(manifest["name"], "pcb-doctor-ext")
-            self.assertEqual(manifest["version"], "0.5.0")
+            self.assertEqual(manifest["version"], "0.6.0")
+            self.assertEqual(manifest["engines"]["eda"], ">=2.2.0")
+            self.assertIn("orderCheck", register_fns(manifest))
             self.assertEqual(manifest["license"], "MIT")
             self.assertEqual(manifest["homepage"], GITHUB)
             for name in register_fns(manifest):
@@ -382,7 +384,7 @@ global.eda = {
     process.exit(5);
   }
   const about = api.about();
-  if (about.indexOf('0.5.0') < 0 || about.indexOf('https://github.com/lsaac1208/pcb-doctor') < 0 || about.indexOf('#嘉立创EDA AI生态热身赛') < 0) {
+  if (about.indexOf('0.6.0') < 0 || about.indexOf('https://github.com/lsaac1208/pcb-doctor') < 0 || about.indexOf('#嘉立创EDA AI生态热身赛') < 0) {
     process.exit(6);
   }
   const exported = await api.exportSnapshot();
@@ -438,6 +440,141 @@ global.eda = {
         payload = json.loads(proc.stdout)
         self.assertEqual(payload["ok"], "pass")
         self.assertEqual(payload["bad"], "fail")
+        self.assertIn("R2", payload["blocked"])
+
+    def test_node_check_order_mixup_demo_board(self):
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("本机没有 node，跳过发单混包脚本")
+        demo = ROOT / "examples" / "demo-board"
+        script = r"""
+const fs = require('fs');
+const api = require(process.argv[1]);
+const root = process.argv[2];
+function load(name) {
+  return JSON.parse(fs.readFileSync(root + '/' + name, 'utf8'));
+}
+const basis = load('basis.json');
+const dnp = load('r2-dnp.json');
+const orderBasis = fs.readFileSync(root + '/bom-basis.csv');
+const cpl = fs.readFileSync(root + '/cpl-basis-utf16.csv');
+const healthy = api.checkOrderMixup({
+  netlist: basis.netlist,
+  basisBom: basis.basisBom,
+  effectiveBom: basis.effectiveBom,
+  orderBom: orderBasis,
+  cplText: cpl,
+  omittedRefs: basis.omittedRefs
+});
+if (healthy.classification !== 'target' || healthy.status !== 'pass' || healthy.blockingDesignators.length !== 0) {
+  console.error(JSON.stringify(healthy));
+  process.exit(2);
+}
+const commaBom = fs.readFileSync(root + '/bom-basis.csv', 'utf8').replace(/^\uFEFF/, '').split(/\r?\n/).filter(Boolean).map(function (line) {
+  return line.split('\t').map(function (cell) {
+    return /[",\n]/.test(cell) ? '"' + cell.replace(/"/g, '""') + '"' : cell;
+  }).join(',');
+}).join('\n') + '\n';
+const commaHealthy = api.checkOrderMixup({
+  netlist: basis.netlist,
+  basisBom: basis.basisBom,
+  effectiveBom: basis.effectiveBom,
+  orderBom: commaBom,
+  cplText: cpl,
+  omittedRefs: basis.omittedRefs
+});
+if (commaHealthy.classification !== 'target' || commaHealthy.status !== 'pass') {
+  console.error(JSON.stringify(commaHealthy));
+  process.exit(3);
+}
+const mixed = api.checkOrderMixup({
+  netlist: dnp.netlist,
+  basisBom: dnp.basisBom,
+  effectiveBom: dnp.effectiveBom,
+  orderBom: orderBasis,
+  cplText: cpl,
+  omittedRefs: dnp.omittedRefs
+});
+if (mixed.classification !== 'mixed' || mixed.status !== 'fail' || mixed.blockingDesignators.indexOf('R2') < 0) {
+  console.error(JSON.stringify(mixed));
+  process.exit(4);
+}
+const broken = api.checkOrderMixup({
+  netlist: basis.netlist,
+  basisBom: basis.basisBom,
+  effectiveBom: basis.effectiveBom,
+  orderBom: 'not,a,bom\n',
+  cplText: cpl,
+  omittedRefs: basis.omittedRefs
+});
+if (broken.classification !== 'unknown' || broken.status !== 'unknown') {
+  console.error(JSON.stringify(broken));
+  process.exit(5);
+}
+const selected = [];
+global.eda = {
+  sys_Dialog: { showInformationMessage: function () {} },
+  sch_SelectControl: {
+    doSelectPrimitives: async function (ids) {
+      selected.push(ids);
+      return true;
+    }
+  }
+};
+(async function () {
+  const guided = await api.orderCheck();
+  delete global.eda;
+  if (guided.classification !== 'unknown' || (guided.message || '').indexOf('导出取证快照') < 0 || (guided.message || '').indexOf('MCP') < 0) {
+    console.error(JSON.stringify(guided));
+    process.exit(6);
+  }
+  global.eda = {
+    sys_Dialog: { showInformationMessage: function () {} },
+    sch_SelectControl: {
+      doSelectPrimitives: async function (ids) {
+        selected.push(ids);
+        return true;
+      }
+    }
+  };
+  const highlighted = await api.orderCheck({
+    netlist: dnp.netlist,
+    basisBom: dnp.basisBom,
+    effectiveBom: dnp.effectiveBom,
+    orderBom: orderBasis,
+    cplText: cpl,
+    omittedRefs: dnp.omittedRefs
+  });
+  if (highlighted.classification !== 'mixed' || highlighted.blockingDesignators.indexOf('R2') < 0) {
+    console.error(JSON.stringify(highlighted));
+    process.exit(7);
+  }
+  if (!highlighted.blockingPrimitiveIds.length || !selected.length) {
+    console.error(JSON.stringify({ highlighted: highlighted, selected: selected }));
+    process.exit(8);
+  }
+  console.log(JSON.stringify({
+    healthy: healthy.classification,
+    mixed: mixed.classification,
+    blocked: mixed.blockingDesignators,
+    highlighted: highlighted.blockingPrimitiveIds.length
+  }));
+})().catch(function (error) {
+  console.error(error && error.stack ? error.stack : String(error));
+  process.exit(9);
+});
+"""
+        proc = subprocess.run(
+            [node, "-e", script, str(EXTENSION / "dist" / "index.js"), str(demo)],
+            cwd=str(ROOT),
+            capture_output=True,
+            encoding="utf-8",
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
+        payload = json.loads(proc.stdout)
+        self.assertEqual(payload["healthy"], "target")
+        self.assertEqual(payload["mixed"], "mixed")
         self.assertIn("R2", payload["blocked"])
 
 

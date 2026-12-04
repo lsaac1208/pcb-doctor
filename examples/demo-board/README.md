@@ -50,7 +50,7 @@
 ```sh
 PROJ='examples/demo-board/project/PCB Doctor USB-C Power Demo.eprj3'
 
-# 1. 多规则审查：健康版 100 分（35/35 通过） vs 故障版 75 分（拦截 J1.B5 → R2）
+# 1. 多规则审查：健康版 100 分（37/37 通过） vs 故障版 75 分（拦截 J1.B5 → R2）
 python3 -B scripts/pcb_doctor.py audit examples/demo-board/basis.json
 python3 -B scripts/pcb_doctor.py audit examples/demo-board/r2-dnp.json
 
@@ -73,9 +73,9 @@ python3 -B scripts/pcb_doctor.py report /tmp/demo-fix-live.json --out /tmp/demo-
 | --- | ---: | --- | --- |
 | `SCH DRC` / `PCB DRC` | `0` | `True` / `0` 违规 | 原理图与 2 层布线均为 0 错误、0 警告 |
 | `collect --variant basis --cpl-out` | `0` | `13` 器件 + UTF-16LE CPL | 实机单会话同时导出 `.enet` 2.0.0、BOM 与真实贴片坐标 |
-| `audit basis.json` | `0` | `pass` / `100` | `35 / 35` 项全过（含 `R-USBC-CC`、`R-PWR-DECOUP`、`R-BOM-SYNC`、`R-EVAR-DIFF`） |
+| `audit basis.json` | `0` | `pass` / `100` | `37 / 37` 项全过（含 `R-USBC-CC`、`R-PWR-DECOUP`、`R-BOM-SYNC`、`R-EVAR-DIFF`） |
 | `audit r2-dnp.json` | `1` | `fail` / `75` | 精准拦截 `J1.B5 → R2` 不装配并产出 `FIX-001` |
-| `pcb-sync basis.json` | `0` | `pass` / `100` | 全板 13 颗封装与全部焊盘网络 100% 同步 |
+| `pcb-sync basis.json` | `0` | `pass` / `100` | 全板 13 颗封装与全部焊盘网络均与原理图一致 |
 | `pack-check basis.json` + `--project` | `0` | `pass` / `100` | 全板 13 颗贴片坐标格式完整、BOM/网表同步、无 DNP 泄漏，且与 `.epcb2` 旋转角和顶/底层全部一致 |
 | `pack-check r2-dnp.json` + `--project` | `1` | `fail` / `50` | 精准拦截第 8 行（`13.716mm, -16.764mm, TOP`）残留的 DNP 器件 `R2` |
 | `fix --approve --verify`（实机 EDA 复验） | `0` | `pass` / `75 → 100` | `verification="eda"`、`sourceUnchanged=true`、`netlistUnchanged=true`、`bomDiff.added=["R2"]`、`verifiedClean=true` |

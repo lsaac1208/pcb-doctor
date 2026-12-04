@@ -352,6 +352,11 @@ def run_preorder(evidence, *, project_path=None, cpl_path=None, gerber_path=None
         "referencePlacementFields": ["Designator", "Mid X", "Mid Y", "Layer", "Rotation"]
                                     if reference_cpl is not None else [],
     }
+    required_stages = ("audit", "pcb-sync", "pack-check", "gerber")
+    report["completeness"] = (
+        "full" if all(stage in stages for stage in required_stages) else "partial"
+    )
+    report["missingStages"] = [stage for stage in required_stages if stage not in stages]
     return report
 
 

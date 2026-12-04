@@ -582,6 +582,8 @@ class PreorderTests(unittest.TestCase):
         self.assertEqual(report["schema"], PREORDER_SCHEMA)
         self.assertEqual((report["status"], report["healthScore"]), ("pass", 100))
         self.assertEqual(set(report["stages"]), {"audit", "pcb-sync", "pack-check", "gerber"})
+        self.assertEqual(report["completeness"], "full")
+        self.assertEqual(report["missingStages"], [])
         for stage in report["stages"].values():
             self.assertEqual((stage["status"], stage["healthScore"]), ("pass", 100))
         self.assertEqual(report["summary"]["failed"], 0)
@@ -592,6 +594,14 @@ class PreorderTests(unittest.TestCase):
         page = assert_html(self, report)
         self.assertIn("已覆盖检查通过", page)
         self.assertIn("R-GERBER-PACK", page)
+
+    def test_audit_only_bundle_is_partial(self):
+        report = run_preorder(load(BASIS_PATH))
+        self.assertEqual((report["status"], report["healthScore"]), ("pass", 100))
+        self.assertEqual(set(report["stages"]), {"audit"})
+        self.assertEqual(report["completeness"], "partial")
+        self.assertEqual(report["missingStages"], ["pcb-sync", "pack-check", "gerber"])
+        self.assertEqual(report["stages"]["audit"]["status"], "pass")
 
     def test_r2_dnp_bundle_fails_and_renders(self):
         report = run_preorder(

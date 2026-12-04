@@ -1,22 +1,24 @@
 # 多工程跨板卡实测基准（Multi-Board Benchmark）
 
-本基准汇总 **PCB Doctor v0.5** 在 4 个真实嘉立创 `.eprj3` 工程（2 个原创双变体工程 + 2 个外部官方开源 `.eprj3` 工程）及 1 组人工建模电源树夹具上的实测表现，所有数据均来自本机实跑（2026-12-04，macOS，Python 3.9.6，嘉立创 EDA 专业版 `4.1.105`），清晰标注数据来源与适用边界，不做任何美化或夸大。
+本基准汇总 **PCB Doctor v0.6.0** 在 4 个真实嘉立创 `.eprj3` 工程（2 个原创双变体工程 + 2 个外部官方开源 `.eprj3` 工程）及 1 组人工建模电源树夹具上的实测表现，所有数据均来自本机实跑（2026-12-04，macOS，Python 3.9.6，嘉立创 EDA 专业版 `4.1.105`），清晰标注数据来源与适用边界，不做任何美化或夸大。
 
 ---
 
 ## 1. 跨板卡总览矩阵
 
-| 工程 | 来源与性质 | 器件数 / 焊盘网络 | 离线 `.epcb2` 解析耗时（10 次） | 关键实测结论 | 误报数 |
-| --- | --- | --- | --- | --- | ---: |
-| **`examples/usb-c-cc/`** | 原创最小双变体工程（实机 `4.1.105` 导出） | 3 器件 / 空 PCB 骨架 | `0.0 ms`（最大 `0.2 ms`） | `audit` 正常 `100` / `R2-DNP` 精准拦截 `J1.B5→R2`（`75`）；空 PCB 骨架在 `pcb-sync` 安全拒放（`unknown`/2）；实机 `fix --approve --verify` 闭环 `75 → 100` | **0** |
-| **`examples/demo-board/`** | 原创 2 层 `40.64×25.4 mm` 可免费打样演示板（实机 `4.1.105` 绘制+导出） | 13 器件 / 46 焊盘 / 7 网络 | `1.5 ms`（最大 `1.7 ms`） | `SCH DRC / PCB DRC` 均 `0` 违规；**`pre-order` 四件套（原理图+PCB+UTF-16LE CPL+Gerber）50/50 项全过（`100`）**；`R2-DNP` 四件套 `fail/25` 拦截 `R-USBC-CC` + `R-CPL-DNP` + `R-CPL-SYNC`；`pack-fix --approve` 清洗移除第 8 行 `R2` 保留 UTF-16LE BOM+TAB 并复验回升 `100`；实机 `fix --approve --verify` 闭环 `75 → 100` | **0** |
-| **`prompt-badge-4layer.eprj3`** | 外部官方 4 层开源工程（`easyeda/using-easyeda-cli-to-design-pcb-with-ai @ 84560a0`） | 294 原理图 / 295 PCB / 719 焊盘 / 74 网络 | **`28.9 ms`**（最大 `30.2 ms`） | 实机 `collect`（`9 s`）→ `audit`（637/639 通过，抓出 `U2/U3` 缺 Datasheet）→ `pcb-sync`（**294 封装与 719 焊盘 100% 同步**，唯一 `warning` 精准指出底层二维码 `U6`）→ 实机 UTF-16LE CPL（`127,988` B）+ `pack-check --project`（295/295 旋转角与图层一致，唯一拦截第 296 行幽灵 `U6`） | **0** |
-| **`eprj3-example.eprj3`** | 外部官方多图页格式样例（`easyeda/easyeda-eprj3-format`） | 12 PCB 器件 / 24 焊盘 / 2 网络（3 图页 + 替代件 `.evar`） | **`0.8 ms`**（最大 `0.9 ms`） | `.epcb2` 增量日志解析完整还原 12 器件（`C1–C3, L1–L3, R1–R6`）与 60 层记录；多图页与替代器件类 `.evar` 按设计边界在 `collect`/`fix` 中安全拒绝返回 `unknown/rejected`（退出码 `2`），不强行猜测写回 | **0** |
-| **`examples/power-mcu/`** | 人工建模夹具（`bomSource=fixture-modeled`，无 `.eprj3`） | 8 器件（MCU + LDO 电源树） | N/A（离线建模快照） | 健康版 `100`；故障版 `55` 精准拦截 `U2` 去耦 `C3` DNP、`C1` 6.3V < 7.5V 耐压门槛、`U2` BOM 封装/料号漂移 | **0** |
+| 工程 | 来源与性质 | 器件数 / 焊盘网络 | 离线 `.epcb2` 解析耗时（10 次） | 关键实测结论 | 噪声口径 |
+| --- | --- | --- | --- | --- | --- |
+| **`examples/usb-c-cc/`** | 原创最小双变体工程（实机 `4.1.105` 导出） | 3 器件 / 空 PCB 骨架 | `0.0 ms`（最大 `0.2 ms`） | `audit` 正常 `100` / `R2-DNP` 拦截 `J1.B5→R2`（`75`）；空 PCB 骨架在 `pcb-sync` 安全拒放（`unknown`/2）；实机 `fix --approve --verify` 闭环 `75 → 100` | 实测关键规则命中且无多余噪声 |
+| **`examples/demo-board/`** | 原创 2 层 `40.64×25.4 mm` 可免费打样演示板（实机 `4.1.105` 绘制+导出） | 13 器件 / 46 焊盘 / 7 网络 | `1.5 ms`（最大 `1.7 ms`） | `SCH DRC / PCB DRC` 均 `0` 违规；`audit` 健康版 `37/37`；**`pre-order` 四件套（原理图+PCB+UTF-16LE CPL+Gerber）50/50 项全过（`100`）**；`R2-DNP` 四件套 `fail/25` 拦截 `R-USBC-CC` + `R-CPL-DNP` + `R-CPL-SYNC`；`pack-fix --approve` 清洗移除第 8 行 `R2` 保留 UTF-16LE BOM+TAB 并复验回升 `100`；实机 `fix --approve --verify` 闭环 `75 → 100` | 实测关键规则命中且无多余噪声 |
+| **`prompt-badge-4layer.eprj3`** | 外部官方 4 层开源工程（`easyeda/using-easyeda-cli-to-design-pcb-with-ai @ 84560a0`） | 294 原理图 / 295 PCB / 719 焊盘 / 74 网络 | **`28.9 ms`**（最大 `30.2 ms`） | 官方 4 层板门禁校准：实机 `collect`（`9 s`）→ `audit`（637/639 通过，抓出 `U2/U3` 缺 Datasheet）→ `pcb-sync`（294 封装与 719 焊盘与原理图一致，唯一 `warning` 指出底层二维码 `U6`）→ 实机 UTF-16LE CPL（`127,988` B）+ `pack-check --project`（295/295 旋转角与图层一致，唯一拦截第 296 行幽灵 `U6`） | 门禁校准结论见左栏，不把缺 Datasheet 和二维码位号说成通过 |
+| **`eprj3-example.eprj3`** | 外部官方多图页格式样例（`easyeda/easyeda-eprj3-format`） | 12 PCB 器件 / 24 焊盘 / 2 网络（3 图页 + 替代件 `.evar`） | **`0.8 ms`**（最大 `0.9 ms`） | `.epcb2` 增量日志解析完整还原 12 器件（`C1–C3, L1–L3, R1–R6`）与 60 层记录；多图页与替代器件类 `.evar` 按设计边界在 `collect`/`fix` 中安全拒绝返回 `unknown/rejected`（退出码 `2`），不强行猜测写回 | 实测关键规则命中且无多余噪声 |
+| **`examples/power-mcu/`** | 人工建模夹具（`bomSource=fixture-modeled`，无 `.eprj3`） | 8 器件（MCU + LDO 电源树） | N/A（离线建模快照） | 健康版 `100`；故障版 `55` 拦截 `U2` 去耦 `C3` DNP、`C1` 6.3V < 7.5V 耐压门槛、`U2` BOM 封装/料号漂移 | 实测关键规则命中且无多余噪声 |
 
 ---
 
-## 2. 规则覆盖广度（v0.5 共 11 类确定性规则）
+## 2. 规则覆盖广度（v0.6.0 的原理图到制板门禁仍是 11 类确定性规则）
+
+固件核对是可选 `.[firmware]` 检查，不计入下面这 11 类。
 
 | 阶段 | 规则 ID | 检查内容 | 支持受控隔离修复 |
 | --- | --- | --- | --- |
@@ -37,8 +39,11 @@
 ## 3. 复现本基准表
 
 ```sh
-# 1. 运行全量 141 项确定性单元测试（涵盖全部 11 类规则、隔离修复、MCP、.eext 扩展包与演示板）
+# 1. 默认零依赖核心测试（11 类规则、隔离修复、MCP、.eext 与演示板）。
+#    未安装 .[firmware] 时，依赖 devicetree / pyelftools 的固件用例会跳过。
+#    本次末行：Ran 213 tests / OK (skipped=19)。这 19 项是可选固件测试。
 python3 -B -W always -m unittest discover -s tests -v
+# 可选固件测试：python3 -m pip install -e '.[firmware]' 后再跑上面同一条 discover。
 
 # 2. 对可打样 2 层演示板执行一键四件套投板总检并输出单页离线 HTML
 python3 -B -m pcb_doctor pre-order examples/demo-board/basis.json \

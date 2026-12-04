@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pcb-doctor"
-version = "0.5.0"
+version = "0.6.0"
 description = "嘉立创 EDA 首板上电与装配变体闭环验收工具"
 readme = "README.md"
 requires-python = ">=3.9"

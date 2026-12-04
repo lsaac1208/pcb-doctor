@@ -20,7 +20,7 @@
 }(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
 
-  var VERSION = '0.5.0';
+  var VERSION = '0.6.0';
   var SCHEMA = 'pcb-doctor/easyeda-assembly/v1';
   var HOMEPAGE = 'https://github.com/lsaac1208/pcb-doctor';
   var TOPIC = '#嘉立创EDA AI生态热身赛';
@@ -872,12 +872,370 @@
     return undefined;
   }
 
+  function asBytes(value) {
+    if (!value || typeof value === 'string') return null;
+    if (typeof Uint8Array !== 'undefined' && value instanceof Uint8Array) return value;
+    return null;
+  }
+
+  function decodeUtf16(bytes, little) {
+    var text = '';
+    for (var i = 2; i + 1 < bytes.length; i += 2) {
+      var lo = little ? bytes[i] : bytes[i + 1];
+      var hi = little ? bytes[i + 1] : bytes[i];
+      text += String.fromCharCode(lo | (hi << 8));
+    }
+    return text;
+  }
+
+  function decodeOrderText(value, label) {
+    if (value == null || value === '') return { error: '缺少' + label };
+    if (typeof value === 'string') {
+      if (value.charCodeAt(0) === 0xfeff) value = value.slice(1);
+      if (!value.replace(/\s/g, '')) return { error: label + '是空的' };
+      return { text: value };
+    }
+    var bytes = asBytes(value);
+    if (!bytes) return { error: label + '不是文本或字节' };
+    if (!bytes.length) return { error: label + '是空的' };
+    var text = '';
+    if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+      text = decodeUtf16(bytes, true);
+    } else if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+      text = decodeUtf16(bytes, false);
+    } else if (typeof TextDecoder === 'function') {
+      try {
+        text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+      } catch (error) {
+        return { error: label + '不是有效的 UTF-8 或 UTF-16 文本' };
+      }
+    } else {
+      return { error: '当前环境无法解码' + label };
+    }
+    if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+    if (text.indexOf('\u0000') >= 0) return { error: label + '包含无效的空字符' };
+    if (!text.replace(/\s/g, '')) return { error: label + '是空的' };
+    return { text: text };
+  }
+
+  function normalizeOmitted(raw) {
+    if (!Array.isArray(raw)) return { error: 'omittedRefs 必须是位号列表' };
+    var list = [];
+    var seen = {};
+    for (var i = 0; i < raw.length; i++) {
+      if (typeof raw[i] !== 'string' || !raw[i].replace(/^\s+|\s+$/g, '')) {
+        return { error: 'omittedRefs 含无效位号' };
+      }
+      var ref = raw[i].replace(/^\s+|\s+$/g, '');
+      if (seen[ref]) return { error: 'omittedRefs 包含重复位号：' + ref };
+      seen[ref] = true;
+      list.push(ref);
+    }
+    return { list: list };
+  }
+
+  function samePart(left, right) {
+    for (var i = 0; i < BOM_FIELDS.length; i++) {
+      var name = BOM_FIELDS[i];
+      if ((left && left[name]) !== (right && right[name])) return false;
+    }
+    return true;
+  }
+
+  function assemblyAgrees(basis, effective, omitted) {
+    var basisRefs = Object.keys(basis);
+    var removed = {};
+    for (var i = 0; i < basisRefs.length; i++) {
+      if (!Object.prototype.hasOwnProperty.call(effective, basisRefs[i])) removed[basisRefs[i]] = true;
+      else if (!samePart(basis[basisRefs[i]], effective[basisRefs[i]])) {
+        return '位号 ' + basisRefs[i] + ' 的物料属性在基础 BOM 与当前变体 BOM 之间不一致';
+      }
+    }
+    var effectiveRefs = Object.keys(effective);
+    for (var j = 0; j < effectiveRefs.length; j++) {
+      if (!Object.prototype.hasOwnProperty.call(basis, effectiveRefs[j])) {
+        return '当前变体 BOM 新增了基础 BOM 没有的位号 ' + effectiveRefs[j];
+      }
+    }
+    if (Object.keys(removed).length !== omitted.length) {
+      return '当前变体 BOM 的位号差集与 omittedRefs 不一致';
+    }
+    for (var k = 0; k < omitted.length; k++) {
+      if (!removed[omitted[k]]) return 'omittedRefs 与当前变体实际漏装位号不一致';
+    }
+    return '';
+  }
+
+  function parseCpl(rawText) {
+    if (typeof rawText !== 'string') return { error: '贴片坐标格式损坏' };
+    if (rawText.charCodeAt(0) === 0xfeff) rawText = rawText.slice(1);
+    var lines = rawText.split(/\r?\n/);
+    var body = [];
+    for (var i = 0; i < lines.length; i++) {
+      if (lines[i].replace(/\s/g, '')) body.push(lines[i]);
+    }
+    if (!body.length) return { error: '缺少贴片坐标' };
+    var delimiter = body[0].indexOf('\t') >= 0 ? '\t' : ',';
+    var header = splitCsvLine(body[0], delimiter);
+    var designatorCol = -1;
+    for (var c = 0; c < header.length; c++) {
+      if (String(header[c] || '').replace(/^\s+|\s+$/g, '') === 'Designator') designatorCol = c;
+    }
+    if (designatorCol < 0) return { error: '贴片坐标缺少 Designator 列' };
+    var refs = [];
+    var seen = {};
+    for (var row = 1; row < body.length; row++) {
+      var cells = splitCsvLine(body[row], delimiter);
+      if (cells.length !== header.length) return { error: '贴片坐标第 ' + (row + 1) + ' 行列数与表头不匹配' };
+      var ref = String(cells[designatorCol] == null ? '' : cells[designatorCol]).replace(/^\s+|\s+$/g, '');
+      if (!ref) return { error: '贴片坐标第 ' + (row + 1) + ' 行位号为空' };
+      if (seen[ref]) return { error: '贴片坐标位号重复：' + ref };
+      seen[ref] = true;
+      refs.push(ref);
+    }
+    if (!refs.length) return { error: '贴片坐标没有任何器件' };
+    return { refs: refs };
+  }
+
+  function lookupPrimitiveIds(netlist, designators) {
+    var ids = [];
+    if (!netlist || !designators.length) return ids;
+    try {
+      var indexed = indexComponents(netlist.components ? netlist : { components: {} });
+      if (netlist.version && netlist.version !== '2.0.0') return ids;
+      for (var i = 0; i < designators.length; i++) {
+        var record = indexed.byRef[designators[i]];
+        if (record && record.id && ids.indexOf(record.id) < 0) ids.push(record.id);
+      }
+    } catch (error) {
+      return [];
+    }
+    return ids;
+  }
+
+  function mixupResult(classification, status, message, blocking, primitiveIds) {
+    var refs = (blocking || []).slice();
+    refs.sort();
+    return {
+      schema: 'pcb-doctor/order-mixup/v1',
+      version: VERSION,
+      classification: classification,
+      status: status,
+      message: message,
+      blockingDesignators: refs,
+      blockingPrimitiveIds: primitiveIds || []
+    };
+  }
+
+  function checkOrderMixup(input) {
+    input = input || {};
+    if (!input || typeof input !== 'object') {
+      return mixupResult('unknown', 'unknown', '发单核对输入不是对象。', []);
+    }
+    var omitted = normalizeOmitted(input.omittedRefs);
+    if (omitted.error) return mixupResult('unknown', 'unknown', omitted.error + '。', []);
+    var basisText = decodeOrderText(input.basisBom, '基础 BOM');
+    var effectiveText = decodeOrderText(input.effectiveBom, '当前有效 BOM');
+    var orderText = decodeOrderText(input.orderBom, '发单 BOM');
+    var cplText = decodeOrderText(input.cplText, '贴片坐标');
+    if (basisText.error || effectiveText.error || orderText.error || cplText.error) {
+      var reason = basisText.error || effectiveText.error || orderText.error || cplText.error;
+      return mixupResult('unknown', 'unknown', reason + '。输入不完整或格式损坏，不能判断发单文件是否属于当前变体。', []);
+    }
+    var basis = parseBom(basisText.text);
+    var effective = parseBom(effectiveText.text);
+    var order = parseBom(orderText.text);
+    var cpl = parseCpl(cplText.text);
+    if (basis.error || effective.error || order.error || cpl.error) {
+      var broken = basis.error || effective.error || order.error || cpl.error;
+      return mixupResult('unknown', 'unknown', broken + '。发单文件或当前变体 BOM 格式损坏。', []);
+    }
+    var disagree = assemblyAgrees(basis.items, effective.items, omitted.list);
+    if (disagree) return mixupResult('unknown', 'unknown', disagree + '。', []);
+
+    var blocking = [];
+    var seen = {};
+    function block(ref) {
+      if (!ref || seen[ref]) return;
+      seen[ref] = true;
+      blocking.push(ref);
+    }
+    var omittedMap = {};
+    for (var i = 0; i < omitted.list.length; i++) omittedMap[omitted.list[i]] = true;
+    var orderRefs = Object.keys(order.items);
+    var orderMap = {};
+    for (var o = 0; o < orderRefs.length; o++) orderMap[orderRefs[o]] = true;
+    var cplMap = {};
+    for (var c = 0; c < cpl.refs.length; c++) cplMap[cpl.refs[c]] = true;
+    for (var n = 0; n < omitted.list.length; n++) {
+      var leaked = omitted.list[n];
+      if (orderMap[leaked] || cplMap[leaked]) block(leaked);
+    }
+    for (var a = 0; a < orderRefs.length; a++) {
+      var orderRef = orderRefs[a];
+      if (!Object.prototype.hasOwnProperty.call(effective.items, orderRef) ||
+          !samePart(order.items[orderRef], effective.items[orderRef])) {
+        block(orderRef);
+      }
+    }
+    for (var p = 0; p < cpl.refs.length; p++) {
+      if (!Object.prototype.hasOwnProperty.call(effective.items, cpl.refs[p])) block(cpl.refs[p]);
+    }
+    var fitted = Object.keys(effective.items);
+    for (var f = 0; f < fitted.length; f++) {
+      if (!orderMap[fitted[f]] || !cplMap[fitted[f]]) block(fitted[f]);
+    }
+    var primitiveIds = lookupPrimitiveIds(input.netlist, blocking);
+    if (!blocking.length) {
+      return mixupResult(
+        'target',
+        'pass',
+        '发单 BOM 与贴片坐标和当前变体一致，没有残留不装配位号，也没有混入另一版本器件。',
+        [],
+        []
+      );
+    }
+    var leakedNames = [];
+    var foreignNames = [];
+    for (var b = 0; b < blocking.length; b++) {
+      if (omittedMap[blocking[b]]) leakedNames.push(blocking[b]);
+      else foreignNames.push(blocking[b]);
+    }
+    var parts = [];
+    if (leakedNames.length) {
+      parts.push(leakedNames.join('、') + ' 已声明不装配，但仍残留在发单 BOM 或贴片坐标中');
+    }
+    if (foreignNames.length) {
+      parts.push(foreignNames.join('、') + ' 与当前变体装配不一致，疑似混入另一版本器件或发单文件互相错配');
+    }
+    return mixupResult(
+      'mixed',
+      'fail',
+      '发单文件与当前变体混包：' + parts.join('；') + '。',
+      blocking,
+      primitiveIds
+    );
+  }
+
+  function classificationLabel(classification) {
+    if (classification === 'target') return '与当前变体一致';
+    if (classification === 'mixed') return '混包';
+    return '无法判断';
+  }
+
+  function formatMixup(report) {
+    var lines = [
+      'PCB Doctor 核对发单混包 v' + VERSION,
+      '归属：' + classificationLabel(report.classification),
+      '结论：' + statusLabel(report.status),
+      '阻断位号：' + (report.blockingDesignators && report.blockingDesignators.length
+        ? report.blockingDesignators.join('、') : '无'),
+      '',
+      report.message || '',
+      '',
+      '若宿主不能选择文件，请先导出取证快照，再运行：',
+      'python3 -m pcb_doctor pre-order pcb-doctor-snapshot.json --bom 发单.csv --cpl 贴片.csv',
+      '或启动 MCP：python3 -m pcb_doctor.mcp_server',
+      HOMEPAGE
+    ];
+    return lines.join('\n');
+  }
+
+  function orderGuide() {
+    return [
+      '没有读到完整的发单 BOM 和贴片坐标，不能判断是否混包。',
+      '请重新打开「核对发单混包」，先选择待下单 BOM（csv），再选择贴片坐标 CPL（csv，可为逗号或 TAB，UTF-8 或 UTF-16）。',
+      '如果扩展宿主没有文件选择框，或你取消了选择，请改用「导出取证快照 JSON」，然后在仓库运行：',
+      'python3 -m pcb_doctor pre-order pcb-doctor-snapshot.json --bom 发单.csv --cpl 贴片.csv',
+      '或启动 MCP：python3 -m pcb_doctor.mcp_server'
+    ].join('\n');
+  }
+
+  async function readPickedFile(file) {
+    if (file == null || file === '') return null;
+    if (typeof file === 'string') return file;
+    if (asBytes(file)) return file;
+    try {
+      if (typeof file.arrayBuffer === 'function') return new Uint8Array(await file.arrayBuffer());
+    } catch (error) { /* 退回文本读取。 */ }
+    if (typeof file.text === 'function') return file.text();
+    return null;
+  }
+
+  async function pickOrderFile(extensions) {
+    var api = hostEda();
+    var fs = api && api.sys_FileSystem;
+    if (!fs || typeof fs.openReadFileDialog !== 'function') return null;
+    try {
+      return await fs.openReadFileDialog(extensions, false);
+    } catch (error) {
+      return null;
+    }
+  }
+
+  async function orderCheck(input) {
+    input = input || {};
+    try {
+      var payload = {
+        netlist: input.netlist,
+        basisBom: input.basisBom,
+        effectiveBom: input.effectiveBom,
+        orderBom: input.orderBom,
+        cplText: input.cplText != null ? input.cplText : input.cpl,
+        omittedRefs: input.omittedRefs
+      };
+      var needBom = payload.orderBom == null || payload.orderBom === '';
+      var needCpl = payload.cplText == null || payload.cplText === '';
+      if (needBom || needCpl) {
+        var api = hostEda();
+        if (api && api.sch_ManufactureData && (payload.effectiveBom == null || !payload.netlist)) {
+          try {
+            var manufacturing = api.sch_ManufactureData;
+            var netlistFile = await manufacturing.getNetlistFile('schematic', 'JLCEDA');
+            var bomFile = await manufacturing.getBomFile('assembly', 'csv');
+            var bom = await readFileText(bomFile, '默认装配 BOM');
+            payload.netlist = JSON.parse(await readFileText(netlistFile, '原理图网表'));
+            if (payload.basisBom == null) payload.basisBom = bom;
+            if (payload.effectiveBom == null) payload.effectiveBom = bom;
+            if (!Array.isArray(payload.omittedRefs)) payload.omittedRefs = [];
+          } catch (error) { /* 画布证据缺失时仍引导选择文件或走 CLI。 */ }
+        }
+        if (needBom || needCpl) {
+          var hostFs = api && api.sys_FileSystem;
+          if (hostFs && typeof hostFs.openReadFileDialog === 'function') {
+            showInformation(
+              '请依次选择待下单的发单 BOM，以及贴片坐标 CPL。取消选择时，请导出快照后走 CLI / MCP。',
+              'PCB Doctor 核对发单混包'
+            );
+            if (needBom) payload.orderBom = await readPickedFile(await pickOrderFile(['csv', 'txt']));
+            if (needCpl) payload.cplText = await readPickedFile(await pickOrderFile(['csv', 'txt']));
+          }
+        }
+      }
+      if (payload.orderBom == null || payload.orderBom === '' || payload.cplText == null || payload.cplText === '') {
+        var guide = orderGuide();
+        showInformation(guide, 'PCB Doctor 核对发单混包');
+        return mixupResult('unknown', 'unknown', guide, []);
+      }
+      var report = checkOrderMixup(payload);
+      showInformation(formatMixup(report), 'PCB Doctor 核对发单混包');
+      if (report.blockingDesignators.length) await selectBlocking(report);
+      return report;
+    } catch (error) {
+      var message = error && error.message ? error.message : String(error);
+      showInformation(message + '\n' + orderGuide(), 'PCB Doctor 核对发单混包');
+      return mixupResult('unknown', 'unknown', message, []);
+    }
+  }
+
   return {
     activate: activate,
     quickAudit: quickAudit,
+    orderCheck: orderCheck,
     exportSnapshot: exportSnapshot,
     about: about,
     quickCheck: quickCheck,
+    checkOrderMixup: checkOrderMixup,
     buildSnapshot: buildSnapshot,
     formatReport: formatReport,
     selectBlocking: selectBlocking,
