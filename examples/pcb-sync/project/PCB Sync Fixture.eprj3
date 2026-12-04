@@ -1,0 +1,25 @@
+{
+  "name": "PCB Sync Fixture",
+  "content": "PCB log excerpt from prompt-badge-4layer for offline sync verification.",
+  "format": "folder",
+  "profile": {
+    "boards": {
+      "1331afba2dc9f351": {
+        "uuid": "1331afba2dc9f351",
+        "title": "Board1",
+        "zIndex": 1
+      }
+    },
+    "pcbs": {
+      "66ca923537ac7ac5": {
+        "uuid": "66ca923537ac7ac5",
+        "title": "PCB1",
+        "board": "1331afba2dc9f351",
+        "parent_uuid": "",
+        "source": "",
+        "version": "1795665623096",
+        "updateTime": 1795665623096
+      }
+    }
+  }
+}

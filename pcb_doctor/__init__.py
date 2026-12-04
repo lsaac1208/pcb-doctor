@@ -15,10 +15,15 @@ class EvidenceError(Exception):
 
 
 def bom_items(raw):
-    if not isinstance(raw, str) or not raw.strip():
+    if not isinstance(raw, str):
         raise EvidenceError("缺少 BOM 导出证据")
     raw = raw.lstrip("\ufeff")
-    delimiter = "\t" if "\t" in raw.splitlines()[0] else ","
+    if not raw.strip():
+        raise EvidenceError("缺少 BOM 导出证据")
+    first_line = next((line for line in raw.splitlines() if line.strip()), "")
+    if not first_line:
+        raise EvidenceError("缺少 BOM 导出证据")
+    delimiter = "\t" if "\t" in first_line else ","
     rows = csv.DictReader(io.StringIO(raw), delimiter=delimiter)
     fields = ("Value", "Footprint", "Manufacturer Part", "Supplier Part")
     required = {"Designator", "Quantity", *fields}
@@ -26,8 +31,16 @@ def bom_items(raw):
         raise EvidenceError("BOM 缺少位号、数量或器件标识列")
     items = {}
     for row in rows:
-        refs = [ref.strip() for ref in row["Designator"].split(",")]
-        if not all(refs) or int(row["Quantity"]) != len(refs):
+        raw_desig = row.get("Designator")
+        raw_qty = row.get("Quantity")
+        if raw_desig is None or raw_qty is None or None in row or any(row.get(field) is None for field in fields):
+            raise EvidenceError("BOM 行缺少必需字段或列数与表头不匹配")
+        refs = [ref.strip() for ref in raw_desig.split(",")]
+        try:
+            qty = int(str(raw_qty).strip())
+        except ValueError as exc:
+            raise EvidenceError("BOM 行的数量必须是整数") from exc
+        if not all(refs) or qty <= 0 or qty != len(refs):
             raise EvidenceError("BOM 行的位号和数量不一致")
         for ref in refs:
             if ref in items:

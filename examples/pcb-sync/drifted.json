@@ -1,0 +1,160 @@
+{
+  "schema": "pcb-doctor/easyeda-assembly/v1",
+  "edaVersion": "4.1.105",
+  "project": "PCB Sync Fixture.eprj3",
+  "schematic": "Schematic1",
+  "variant": {
+    "value": "basis",
+    "text": "Basis"
+  },
+  "netlist": {
+    "version": "2.0.0",
+    "components": {
+      "gge1": {
+        "props": {
+          "Manufacturer Part": "TYPE-C 16PIN 2MD(073)",
+          "Supplier Part": "C2765186",
+          "Symbol": "94beabcb2dcbcb04",
+          "Designator": "J1",
+          "Device": "21e0ffdec952f046",
+          "Add into BOM": "yes",
+          "Convert to PCB": "yes",
+          "Footprint": "a51e1d06e8ae25e1",
+          "FootprintName": "USB-C-SMD_TYPE-C-16PIN-2MD-073",
+          "Unique ID": "gge1",
+          "Value": ""
+        },
+        "pinInfoMap": {
+          "13": {
+            "name": "GND",
+            "number": "13",
+            "net": "GND"
+          },
+          "14": {
+            "name": "GND",
+            "number": "14",
+            "net": "GND"
+          },
+          "A1B12": {
+            "name": "GND",
+            "number": "A1B12",
+            "net": "GND"
+          },
+          "A4B9": {
+            "name": "VBUS",
+            "number": "A4B9",
+            "net": "VBUS"
+          },
+          "A5": {
+            "name": "CC1",
+            "number": "A5",
+            "net": "CC1"
+          },
+          "A6": {
+            "name": "USB_DP",
+            "number": "A6",
+            "net": "USB_DP"
+          },
+          "A7": {
+            "name": "USB_DM",
+            "number": "A7",
+            "net": "USB_DM"
+          },
+          "A8": {
+            "name": "NC",
+            "number": "A8",
+            "net": ""
+          },
+          "B1A12": {
+            "name": "GND",
+            "number": "B1A12",
+            "net": "GND"
+          },
+          "B4A9": {
+            "name": "VBUS",
+            "number": "B4A9",
+            "net": "VBUS"
+          },
+          "B5": {
+            "name": "CC2",
+            "number": "B5",
+            "net": "GND"
+          },
+          "B6": {
+            "name": "USB_DP",
+            "number": "B6",
+            "net": "USB_DP"
+          },
+          "B7": {
+            "name": "USB_DM",
+            "number": "B7",
+            "net": "USB_DM"
+          },
+          "B8": {
+            "name": "NC",
+            "number": "B8",
+            "net": ""
+          }
+        }
+      },
+      "gge3": {
+        "props": {
+          "Manufacturer Part": "0402WGF5101TCE",
+          "Supplier Part": "C25905",
+          "Symbol": "1087c24e64950125",
+          "Designator": "R1",
+          "Device": "94159ad02ec9b339",
+          "Add into BOM": "yes",
+          "Convert to PCB": "yes",
+          "Footprint": "a2cd2b31b9d65ecb",
+          "FootprintName": "R0402",
+          "Unique ID": "gge3",
+          "Value": "5.1kΩ"
+        },
+        "pinInfoMap": {
+          "1": {
+            "name": "1",
+            "number": "1",
+            "net": "CC1"
+          },
+          "2": {
+            "name": "2",
+            "number": "2",
+            "net": "GND"
+          }
+        }
+      },
+      "gge4": {
+        "props": {
+          "Manufacturer Part": "0402WGF5101TCE",
+          "Supplier Part": "C25905",
+          "Symbol": "1087c24e64950125",
+          "Designator": "R2",
+          "Device": "94159ad02ec9b339",
+          "Add into BOM": "yes",
+          "Convert to PCB": "yes",
+          "Footprint": "a2cd2b31b9d65ecb",
+          "FootprintName": "R0402",
+          "Unique ID": "gge4",
+          "Value": "5.1kΩ"
+        },
+        "pinInfoMap": {
+          "1": {
+            "name": "1",
+            "number": "1",
+            "net": "CC2"
+          },
+          "2": {
+            "name": "2",
+            "number": "2",
+            "net": "GND"
+          }
+        }
+      }
+    }
+  },
+  "basisBom": "Designator,Quantity,Value,Footprint,Manufacturer Part,Supplier Part\nJ1,1,,USB-C-SMD_TYPE-C-16PIN-2MD-073,TYPE-C 16PIN 2MD(073),C2765186\nR1,1,5.1kΩ,R0402,0402WGF5101TCE,C25905\nR2,1,5.1kΩ,R0402,0402WGF5101TCE,C25905\n",
+  "effectiveBom": "Designator,Quantity,Value,Footprint,Manufacturer Part,Supplier Part\nJ1,1,,USB-C-SMD_TYPE-C-16PIN-2MD-073,TYPE-C 16PIN 2MD(073),C2765186\nR1,1,5.1kΩ,R0402,0402WGF5101TCE,C25905\nR2,1,5.1kΩ,R0402,0402WGF5101TCE,C25905\n",
+  "omittedRefs": [],
+  "bomSource": "Offline sync fixture"
+}

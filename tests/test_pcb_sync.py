@@ -1,0 +1,278 @@
+import json
+from pathlib import Path
+import shutil
+import tempfile
+import unittest
+
+from pcb_doctor import EvidenceError
+from pcb_doctor.pcb_sync import check_pcb_sync, inspect_project_pcb, parse_epcb2
+from pcb_doctor.report_html import render_html_report
+
+
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURE = ROOT / "examples" / "pcb-sync"
+PROJECT_NAME = "PCB Sync Fixture.eprj3"
+CONNECTOR = "c6f8775d195ebce7"
+R1 = "653e6d5cb3f94b57"
+R2 = "4791d219a2bd6008"
+
+
+def load(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def log_line(kind, record_id, inner, suffix="|"):
+    return json.dumps({"type": kind, "id": record_id}) + "||" + inner + suffix
+
+
+def record(kind, record_id, data):
+    return log_line(kind, record_id, json.dumps(data))
+
+
+def pad_record_id(component, number, element):
+    return json.dumps(["PAD_NET", component, number, element], separators=(",", ":"))
+
+
+def part(evidence, ref):
+    return next(component for component in evidence["netlist"]["components"].values()
+                if component["props"]["Designator"] == ref)
+
+
+class PCBSyncTests(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.project_root = Path(scratch.name) / "project"
+        shutil.copytree(FIXTURE / "project", self.project_root)
+        self.project = self.project_root / PROJECT_NAME
+        self.board = self.project_root / "pcb" / "PCB1.epcb2"
+        self.evidence = load(FIXTURE / "synced.json")
+
+    def append(self, *lines):
+        with self.board.open("a", encoding="utf-8") as stream:
+            stream.write("\n" + "\n".join(lines))
+
+    def check(self):
+        return check_pcb_sync(self.evidence, self.project)
+
+    def test_real_records_and_synced_snapshot(self):
+        parsed = inspect_project_pcb(self.project)
+        self.assertEqual(parsed, parse_epcb2(self.board))
+        self.assertEqual(parsed["componentCount"], 3)
+        self.assertEqual(parsed["padNetCount"], 20)
+        self.assertEqual(parsed["layers"][1], {"type": "TOP", "name": "Top Layer"})
+        self.assertEqual(parsed["nets"], ["CC1", "CC2", "GND", "USB_DM", "USB_DP", "VBUS"])
+        connector = parsed["components"]["J1"]
+        self.assertEqual((connector["id"], connector["uniqueId"]), (CONNECTOR, "gge1"))
+        self.assertEqual(connector["footprintUuid"], "a51e1d06e8ae25e1")
+        self.assertEqual((connector["x"], connector["y"], connector["angle"]), (1900.0, -1787.0, 0.0))
+        self.assertEqual((connector["layerId"], connector["layerName"], connector["layerType"]),
+                         (1, "Top Layer", "TOP"))
+        self.assertEqual(connector["pads"]["A1B12"], ["GND"])
+        self.assertEqual(connector["pads"]["13"], ["GND"])
+        self.assertEqual(connector["pads"]["A8"], [])
+        self.assertEqual(connector["padConflicts"], [])
+        report = self.check()
+        self.assertEqual((report["schema"], report["status"], report["exitCode"], report["healthScore"]),
+                         ("pcb-doctor/report/v2", "pass", 0, 100))
+        self.assertEqual(report["pcbSummary"], {
+            "pcbFile": str(self.board), "componentCount": 3, "padNetCount": 20,
+            "matchedComponents": 3, "checkedPins": 16,
+        })
+        self.assertFalse(report["repairPlan"]["applicable"])
+        self.assertEqual(report["repairPlan"]["actions"], [])
+
+    def test_drifted_snapshot_renders_named_pin_failure(self):
+        self.evidence = load(FIXTURE / "drifted.json")
+        report = self.check()
+        self.assertEqual((report["status"], report["exitCode"], report["healthScore"]), ("fail", 1, 75))
+        issue, = report["checks"]
+        self.assertEqual((issue["ruleId"], issue["category"], issue["severity"], issue["status"]),
+                         ("R-PCB-SYNC", "pcb-sync", "critical", "fail"))
+        self.assertEqual(issue["target"], {"designator": "J1", "pin": "J1.B5", "net": "GND"})
+        self.assertEqual(issue["evidence"], {"schematicNet": "GND", "pcbNets": ["CC2"]})
+        html = render_html_report(report)
+        self.assertIn("J1.B5", html)
+        self.assertIn("R-PCB-SYNC", html)
+
+    def test_replay_all_tombstone_encodings_and_keep_document_boundaries(self):
+        self.board.write_text("\n".join((
+            record("DOCHEAD", "PCB", {"docType": "PCB"}),
+            record("COMPONENT", "a", {"attrs": {"Unique ID": "placed"}, "x": 0}),
+            record("COMPONENT", "a", {"attrs": {"Unique ID": "placed"}, "x": 25}),
+            record("ATTR", "d", {"parentId": "a", "key": "Designator", "value": "R1"}),
+            record("ATTR", "d2", {"parentId": "a", "key": "Designator", "value": "R2"}),
+            record("ATTR", "d", {"parentId": "a", "key": "Designator", "value": "R3"}),
+            record("PAD_NET", pad_record_id("a", "1", "a"), {"padNet": "5V"}),
+            record("PAD_NET", pad_record_id("a", "1", "a"), {"padNet": "GND"}),
+            record("PAD_NET", pad_record_id("a", "2", "b"), {"padNet": "3V3"}),
+            log_line("PAD_NET", pad_record_id("a", "2", "b"), ""),
+            record("PAD_NET", pad_record_id("a", "3", "c"), {"padNet": "CC1"}),
+            log_line("PAD_NET", pad_record_id("a", "3", "c"), '""'),
+            record("NET", '["NET","3V3"]', {}),
+            log_line("NET", '["NET","3V3"]', "null"),
+            record("DOCHEAD", "SYMBOL", {"docType": "SYMBOL"}),
+            record("COMPONENT", "a", {"attrs": {"Unique ID": "symbol"}}),
+            record("ATTR", "d", {"parentId": "a", "key": "Designator", "value": "U1"}),
+        )), encoding="utf-8")
+        self.append(record("DOCHEAD", "DEVICE", {"docType": "DEVICE"}))
+        parsed = parse_epcb2(self.board)
+        self.assertEqual(parsed["nets"], ["GND"])
+        self.assertEqual(parsed["componentCount"], 1)
+        self.assertEqual(parsed["padNetCount"], 1)
+        self.assertEqual(list(parsed["components"]), ["R3"])
+        self.assertEqual(parsed["components"]["R3"]["x"], 25.0)
+        self.assertEqual(parsed["components"]["R3"]["pads"], {"1": ["GND"]})
+
+        self.board.write_text("\n".join((
+            record("DOCHEAD", "PCB", {"docType": "PCB"}),
+            record("COMPONENT", "a", {}),
+            log_line("COMPONENT", "a", "", suffix=""),
+        )), encoding="utf-8")
+        self.assertEqual(parse_epcb2(self.board)["componentCount"], 0)
+        self.append(log_line("COMPONENT", "a", "{}", suffix=""))
+        self.assertEqual(parse_epcb2(self.board)["componentCount"], 1)
+
+    def test_missing_parts_footprints_and_pcb_only_refs_are_scored(self):
+        self.append(record("COMPONENT", "pcb-only", {}),
+                    record("ATTR", "extra-d", {"parentId": "pcb-only", "key": "Designator", "value": "TP1"}),
+                    log_line("COMPONENT", R1, "null"))
+        part(self.evidence, "J1")["props"]["Footprint"] = "e2320502acaa4890"
+        report = self.check()
+        self.assertEqual((report["status"], report["healthScore"]), ("fail", 40))
+        self.assertEqual(report["summary"]["criticalFailures"], 2)
+        self.assertEqual(report["summary"]["warnings"], 1)
+        self.assertEqual({item["id"]: item["target"]["designator"] for item in report["checks"]}, {
+            "PCB-SYNC-MISSING-R1": "R1", "PCB-SYNC-FOOTPRINT-J1": "J1", "PCB-SYNC-EXTRA-TP1": "TP1",
+        })
+
+    def test_effective_assembly_and_dnp_retained_on_pcb(self):
+        self.append(log_line("COMPONENT", R1, "null"))
+        self.evidence["effectiveBom"] = "\n".join(
+            line for line in self.evidence["effectiveBom"].splitlines() if not line.startswith(("R1,", "R2,"))
+        ) + "\n"
+        self.evidence["omittedRefs"] = ["R2"]
+        report = self.check()
+        self.assertEqual((report["status"], report["healthScore"]), ("pass", 100))
+        info, = [item for item in report["checks"] if item["id"].startswith("PCB-SYNC-DNP-")]
+        self.assertEqual((info["severity"], info["target"]), ("info", {"designator": "R2"}))
+        part(self.evidence, "R2")["pinInfoMap"]["2"]["net"] = "CC2"
+        report = self.check()
+        self.assertEqual((report["status"], report["healthScore"]), ("fail", 75))
+        fail, = [item for item in report["checks"] if item["status"] == "fail"]
+        self.assertEqual(fail["target"]["pin"], "R2.2")
+        self.append(log_line("COMPONENT", R2, "null"))
+        self.assertEqual(self.check()["status"], "pass")
+
+    def test_conflicting_elements_and_unassigned_pads_fail(self):
+        self.append(record("PAD_NET", pad_record_id(CONNECTOR, "B5", "extra"), {"padNet": "GND"}),
+                    record("PAD_NET", pad_record_id(CONNECTOR, "A8", "extra"), {"padNet": ""}))
+        j1 = parse_epcb2(self.board)["components"]["J1"]
+        self.assertEqual(j1["padConflicts"], ["B5"])
+        self.assertEqual(j1["pads"]["B5"], ["CC2", "GND"])
+        part(self.evidence, "J1")["pinInfoMap"]["A8"]["net"] = "SBU1"
+        part(self.evidence, "J1")["pinInfoMap"]["missing"] = {"number": "99", "net": "CC1"}
+        report = self.check()
+        failures = {item["target"]["pin"]: item["evidence"] for item in report["checks"]}
+        self.assertEqual(report["summary"]["criticalFailures"], 3)
+        self.assertEqual(failures["J1.B5"], {"schematicNet": "CC2", "pcbNets": ["CC2", "GND"]})
+        self.assertEqual(failures["J1.A8"], {"schematicNet": "SBU1", "pcbNets": []})
+        self.assertEqual(failures["J1.99"], {"schematicNet": "CC1", "pcbNets": []})
+
+    def test_generated_network_alias_is_unknown(self):
+        pin = part(self.evidence, "J1")["pinInfoMap"]["B5"]
+        pin["net"] = "$1N123"
+        report = self.check()
+        self.assertEqual((report["status"], report["exitCode"], report["healthScore"]), ("unknown", 2, 85))
+        finding, = report["checks"]
+        self.assertEqual(finding["evidence"], {"schematicNet": "$1N123", "pcbNets": ["CC2"]})
+        part(self.evidence, "J1")["pinInfoMap"]["99"] = {"number": "99", "net": "$1N456"}
+        self.assertEqual(self.check()["summary"]["criticalFailures"], 1)
+
+    def test_duplicate_designator_blocks_release(self):
+        self.append(record("COMPONENT", "duplicate", {}),
+                    record("ATTR", "duplicate-d", {"parentId": "duplicate", "key": "Designator", "value": "J1"}))
+        parsed = parse_epcb2(self.board)
+        self.assertEqual(parsed["duplicateDesignators"], ["J1"])
+        self.assertEqual(parsed["components"]["J1"]["id"], CONNECTOR)
+        report = self.check()
+        self.assertEqual((report["status"], report["exitCode"]), ("unknown", 2))
+        self.assertEqual(report["checks"][0]["evidence"], {"duplicateDesignators": ["J1"]})
+
+    def test_invalid_evidence_blocks_release(self):
+        for mutate in (
+            lambda data: data.update(schema="invalid"),
+            lambda data: data.update(omittedRefs="R2"),
+            lambda data: data.update(omittedRefs=["R2", "R2"]),
+            lambda data: data.update(effectiveBom=data["effectiveBom"].splitlines()[0] + "\nR1,1"),
+            lambda data: data["netlist"].update(components={}),
+            lambda data: part(data, "J1").update(pinInfoMap={"bad": {"number": "B5", "net": 3}}),
+            lambda data: part(data, "J1")["pinInfoMap"].update(other={"number": "B5", "net": "CC1"}),
+        ):
+            with self.subTest(mutate=mutate):
+                self.evidence = load(FIXTURE / "synced.json")
+                mutate(self.evidence)
+                report = self.check()
+                self.assertEqual((report["status"], report["healthScore"]), ("unknown", 85))
+
+    def test_project_selection_by_index_or_pcb_directory(self):
+        index = load(self.project)
+        index["profile"]["pcbs"]["other"] = {"title": "PCB2", "uuid": "other-uuid"}
+        self.project.write_text(json.dumps(index), encoding="utf-8")
+        with self.assertRaisesRegex(EvidenceError, "无法唯一定位"):
+            inspect_project_pcb(self.project)
+        self.assertEqual(inspect_project_pcb(self.project, "PCB1.epcb2")["pcbFile"], str(self.board))
+        with self.assertRaisesRegex(EvidenceError, "PCB 文件不存在"):
+            inspect_project_pcb(self.project, "other-uuid")
+        with self.assertRaisesRegex(EvidenceError, "找不到指定"):
+            inspect_project_pcb(self.project, "PCB3")
+        self.project.write_text("{}", encoding="utf-8")
+        self.assertEqual(inspect_project_pcb(self.project)["pcbFile"], str(self.board))
+
+    def test_missing_document_and_usb_c_empty_skeleton_stay_unknown(self):
+        self.board.write_text(record("DOCHEAD", "SYMBOL", {"docType": "SYMBOL"}), encoding="utf-8")
+        with self.assertRaisesRegex(EvidenceError, "没有 PCB 文档"):
+            inspect_project_pcb(self.project)
+        self.assertEqual(self.check()["status"], "unknown")
+        usb = ROOT / "examples" / "usb-c-cc"
+        project = usb / "project" / "PCB Doctor USB-C CC Assembly Fixture.eprj3"
+        report = check_pcb_sync(load(usb / "basis.json"), project)
+        self.assertEqual((report["status"], report["exitCode"]), ("unknown", 2))
+        self.assertEqual(report["pcbSummary"]["componentCount"], 0)
+        self.assertIn("已放置器件", report["checks"][0]["message"])
+
+    def test_unconnected_schematic_pin_with_pcb_net_fails_and_match_is_info(self):
+        ok_report = self.check()
+        self.assertEqual(ok_report["checks"][0]["severity"], "info")
+        self.append(record("PAD_NET", pad_record_id(CONNECTOR, "A8", "e_sbu"), {"padNet": "VBUS"}))
+        report = self.check()
+        self.assertEqual((report["status"], report["exitCode"], report["healthScore"]), ("fail", 1, 75))
+        pin_fail, = [c for c in report["checks"] if c["status"] == "fail"]
+        self.assertEqual(pin_fail["target"]["pin"], "J1.A8")
+        self.assertEqual(pin_fail["evidence"], {"schematicNet": "", "pcbNets": ["VBUS"]})
+
+    def test_unknown_omitted_ref_blocks_and_deleted_pcb_footprint_fails(self):
+        self.append(record("COMPONENT", "tp1-id", {}),
+                    record("ATTR", "tp1-d", {"parentId": "tp1-id", "key": "Designator", "value": "TP1"}))
+        self.evidence["omittedRefs"] = ["TP1"]
+        blocked = self.check()
+        self.assertEqual((blocked["status"], blocked["exitCode"]), ("unknown", 2))
+        self.assertIn("TP1", blocked["checks"][0]["message"])
+
+        self.evidence = load(FIXTURE / "synced.json")
+        self.append(log_line("COMPONENT", "tp1-id", "null"))
+        # Tombstone J1's Footprint ATTR in PCB1.epcb2
+        fp_attr_id = None
+        for line in self.board.read_text(encoding="utf-8-sig").splitlines():
+            if '"key":"Footprint"' in line and CONNECTOR in line:
+                fp_attr_id = json.loads(line.split("||", 1)[0])["id"]
+                break
+        self.assertIsNotNone(fp_attr_id)
+        self.append(log_line("ATTR", fp_attr_id, "null"))
+        fp_report = self.check()
+        self.assertEqual((fp_report["status"], fp_report["exitCode"]), ("fail", 1))
+        self.assertTrue(any(c["id"] == "PCB-SYNC-FOOTPRINT-J1" for c in fp_report["checks"]))
+
+
+if __name__ == "__main__":
+    unittest.main()
