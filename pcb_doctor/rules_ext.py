@@ -3,7 +3,8 @@
 from decimal import Decimal, localcontext
 import re
 
-from .rules import GROUND_PIN, POWER_PIN, between, bom_evidence, bom_fields, pins, resistor_ohms
+from . import parse_ohms, resolve_resistor_ohms
+from .rules import GROUND_PIN, POWER_PIN, between, bom_evidence, bom_fields, pins, resistor_source_evidence
 
 
 __all__ = ["EXT_RULES", "extended_checks"]
@@ -17,6 +18,8 @@ EXT_RULES = {
 
 I2C_LABEL = re.compile(r"(?:I2C\d*[_-]?)?(?:SDA|SCL)\d*")
 RESET_PIN = re.compile(r"(?:N?[_-]?RST|N?[_-]?RESET|RESET[_-]?N|RST[_-]?N|RESET#|RST#|MCLR|CHIP_PU)")
+CH340B_PART = re.compile(r"(?<![A-Z0-9])CH340B(?![A-Z0-9])", re.IGNORECASE)
+RESISTANCE_HINT = "补齐原理图 Value 或核对 LCSC Part Name。"
 XTAL_REF = re.compile(r"[YX]\d+[A-Z0-9]*")
 XTAL_CASE = re.compile(r"(?:CASE|SHIELD|NC|N/C)\d*")
 XTAL_SIGNAL = re.compile(r"(?:X|XTAL)[12]|(?:X|XTAL|OSC)[_-]?(?:IN|OUT)")
@@ -68,15 +71,7 @@ def _power_label(net):
 
 
 def _resistance(value):
-    # The base parser handles ohms and kilo-ohms. Preserve uppercase M for mega-ohms.
-    value = re.sub(r"\s+", "", str(value or ""))
-    match = re.fullmatch(r"(\d+(?:\.\d+)?)([Mm])(?i:Ω|ohms?)?", value)
-    if match:
-        return Decimal(match[1]) * (1_000_000 if match[2] == "M" else Decimal("0.001"))
-    marking = re.fullmatch(r"(\d+)M(\d+)", value)
-    if marking:
-        return Decimal(f"{marking[1]}.{marking[2]}") * 1_000_000
-    return resistor_ohms(value)
+    return parse_ohms(value)
 
 
 def _capacitance_pf(value):
@@ -124,6 +119,19 @@ def _part_evidence(key, installed_key, refs, fitted, ref, components, basis, eff
     return evidence
 
 
+def _resolve_resistors(refs, components, bom):
+    return {ref: resolve_resistor_ohms(bom[ref], components[ref]["props"]) for ref in refs if ref in bom}
+
+
+def _add_resistor_sources(evidence, selected, resolved, components):
+    sources = {ref: resistor_source_evidence(components[ref]["props"], source)
+               for ref, (_, source) in resolved.items() if source}
+    if sources:
+        evidence.update(sources[selected] if selected in sources else next(iter(sources.values())))
+        if sources.keys() != {selected}:
+            evidence["resistorValueSources"] = sources
+
+
 def _i2c_checks(components, basis, effective, omissions, terminals, connections, rails, resistors, ground):
     for net, attached in connections.items():
         chip_pins = [(ref, pin) for ref, pin in attached if ref.startswith("U") and len(terminals[ref]) >= 3]
@@ -155,8 +163,9 @@ def _i2c_checks(components, basis, effective, omissions, terminals, connections,
         restore = None
         severity, status = "critical", "fail"
         hint = "核对总线供电，并为该网络装配 1–22 kΩ 上拉电阻。"
+        resolved = _resolve_resistors(fitted or candidates, components, effective if fitted else basis)
         if fitted:
-            values = {part: _resistance(effective[part]["Value"]) for part in fitted}
+            values = {part: ohms for part, (ohms, _) in resolved.items()}
             zero = next((part for part, ohms in values.items() if ohms == 0), None)
             valid_ohms = [ohms for ohms in values.values() if ohms is not None and ohms > 0]
             unknown = next((part for part, ohms in values.items() if ohms is None), None)
@@ -187,7 +196,7 @@ def _i2c_checks(components, basis, effective, omissions, terminals, connections,
         elif candidates:
             for part in candidates:
                 if _restorable(part, components, basis, omissions):
-                    ohms = _resistance(basis[part]["Value"])
+                    ohms, _ = resolved[part]
                     if ohms is not None and 1_000 <= ohms <= 22_000:
                         restore = part
                         break
@@ -196,6 +205,9 @@ def _i2c_checks(components, basis, effective, omissions, terminals, connections,
         else:
             message = f"{net} 缺少连接到供电轨的上拉电阻。"
         evidence = _part_evidence("pullups", "installedPullups", candidates, fitted, selected, components, basis, effective)
+        _add_resistor_sources(evidence, selected, resolved, components)
+        if status == "unknown":
+            hint += RESISTANCE_HINT
         yield _finding("R-I2C-PULLUP", ref, pin, f"{net} I²C 上拉", status, message,
                        severity=severity, evidence=evidence, hint=hint, restore=restore)
 
@@ -284,14 +296,24 @@ def _reset_checks(components, basis, effective, omissions, terminals, connection
                 yield _finding("R-MCU-RESET", ref, pin, title, "fail", f"{ref} 的复位引脚直接接地。", hint=hint)
                 continue
             if not net:
+                props = components[ref]["props"]
+                identity = " ".join(str(props.get(key) or "") for key in
+                                    ("Manufacturer Part", "Name", "Value", "DeviceName", "LCSC Part Name"))
+                match = CH340B_PART.search(identity)
+                if match:
+                    matched = match[0]
+                    yield _finding(
+                        "R-MCU-RESET", ref, pin, title, "pass",
+                        f"{ref}（{matched}）的 {pin['name']} 引脚内置上拉，数据手册允许悬空。",
+                        severity="info", evidence={"internalResetPullup": True, "matchedPart": matched},
+                    )
+                    continue
                 yield _finding("R-MCU-RESET", ref, pin, title, "fail", f"{ref} 的复位引脚未连接。",
                                severity="warning", hint=hint)
                 continue
             pulldowns = resistors.get(frozenset((net, ground)), [])
-            zero_pulldown = next(
-                (part for part in pulldowns if part in effective and _resistance(effective[part]["Value"]) == 0),
-                None,
-            )
+            resolved_pulldowns = _resolve_resistors(pulldowns, components, effective)
+            zero_pulldown = next((part for part, (ohms, _) in resolved_pulldowns.items() if ohms == 0), None)
             pullups = _pullups(resistors, net, rails)
             fitted = [part for part in pullups if part in effective]
             caps = [cap for cap in capacitors.get(frozenset((net, ground)), []) if cap in effective]
@@ -308,17 +330,21 @@ def _reset_checks(components, basis, effective, omissions, terminals, connection
             )
             evidence.update(resetCapacitors=caps, connectedDevices=peers)
             if zero_pulldown:
+                _, source = resolved_pulldowns[zero_pulldown]
+                evidence.update(resistor_source_evidence(components[zero_pulldown]["props"], source))
                 yield _finding(
                     "R-MCU-RESET", ref, pin, title, "fail",
                     f"{zero_pulldown}（0 Ω）将 {ref} 的复位引脚短接到 {ground}。",
                     severity="critical", evidence=evidence, hint=hint,
                 )
                 continue
+            resolved = _resolve_resistors(fitted or missing_pullups, components, effective if fitted else basis)
+            _add_resistor_sources(evidence, selected, resolved, components)
             if missing_pullups:
                 restore = None
                 if len(missing_pullups) == 1:
                     candidate = missing_pullups[0]
-                    ohms = _resistance(basis[candidate]["Value"])
+                    ohms, _ = resolved[candidate]
                     if _restorable(candidate, components, basis, omissions) and ohms is not None and ohms >= 1_000:
                         restore = candidate
                 shown = "、".join(missing_pullups)
@@ -327,7 +353,7 @@ def _reset_checks(components, basis, effective, omissions, terminals, connection
                 yield _finding("R-MCU-RESET", ref, pin, title, "fail", msg,
                                evidence=evidence, hint=hint, restore=restore)
                 continue
-            values = {part: _resistance(effective[part]["Value"]) for part in fitted}
+            values = {part: ohms for part, (ohms, _) in resolved.items()}
             zero_pullup = next((part for part, ohms in values.items() if ohms == 0), None)
             if zero_pullup:
                 yield _finding(
@@ -344,7 +370,7 @@ def _reset_checks(components, basis, effective, omissions, terminals, connection
                                severity="warning", evidence=evidence)
             elif fitted:
                 yield _finding("R-MCU-RESET", ref, pin, title, "unknown", f"无法核验 {net} 的复位上拉阻值。",
-                               severity="warning", evidence=evidence, hint=hint)
+                               severity="warning", evidence=evidence, hint=hint + RESISTANCE_HINT)
 
 
 def _led_checks(components, basis, effective, omissions, terminals, rails, resistors, ground):
@@ -379,23 +405,25 @@ def _led_checks(components, basis, effective, omissions, terminals, rails, resis
         missing = [part for part in candidates if part in basis and part not in effective]
         severity, status = "warning", "fail"
         restore = None
+        resolved = _resolve_resistors(fitted or missing, components, effective if fitted else basis)
         if fitted:
-            values = {part: _resistance(effective[part]["Value"]) for part in fitted}
+            values = {part: ohms for part, (ohms, _) in resolved.items()}
             zero = next((part for part, ohms in values.items() if ohms == 0), None)
             low = next((part for part, ohms in values.items() if ohms is not None and 0 < ohms < 22), None)
             selected = zero or low or fitted[0]
             if zero:
                 severity, message = "critical", f"{zero} 为 0 Ω，无法限制 {ref} 的电流。"
             elif low:
-                message = f"{low} 的串联限流阻值过低（{values[low]} Ω，低于 22 Ω），无法可靠限制 {ref} 的电流。"
+                message = f"{low} 的串联限流阻值过低（{values[low]:f} Ω，低于 22 Ω），无法可靠限制 {ref} 的电流。"
             elif all(ohms is not None and ohms >= 22 for ohms in values.values()):
                 status, message, hint = "pass", f"{ref} 已装配串联限流电阻 {selected}。", ""
             else:
                 status, message = "unknown", f"无法核验 {ref} 的串联限流阻值。"
+                hint += RESISTANCE_HINT
         elif missing:
             for part in missing:
                 if _restorable(part, components, basis, omissions):
-                    ohms = _resistance(basis[part]["Value"])
+                    ohms, _ = resolved[part]
                     if ohms is not None and ohms >= 22:
                         restore = part
                         break
@@ -406,6 +434,7 @@ def _led_checks(components, basis, effective, omissions, terminals, rails, resis
         evidence = _part_evidence(
             "seriesResistors", "installedSeriesResistors", candidates, fitted, selected, components, basis, effective,
         )
+        _add_resistor_sources(evidence, selected, resolved, components)
         yield _finding("R-LED-LIMIT", ref, pin, title, status, message,
                        severity=severity, evidence=evidence, hint=hint, restore=restore)
 

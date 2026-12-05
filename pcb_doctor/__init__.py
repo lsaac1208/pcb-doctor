@@ -3,11 +3,19 @@
 import csv
 import io
 import re
-from decimal import Decimal
+from decimal import Decimal, DecimalException
+from typing import Optional
 
 
 SCHEMA = "pcb-doctor/easyeda-assembly/v1"
 RD_OHMS = Decimal(5100)
+_OHM_EXPONENTS = {"": 0, "r": 0, "R": 0, "k": 3, "K": 3, "m": -3, "M": 6}
+_EXPLICIT_OHMS = re.compile(r"(\d+(?:\.\d+)?)\s*([kKmM]?)\s*(?:[ΩΩ]|(?i:ohms?))?")
+_RKM_OHMS = re.compile(r"(\d+)\s*([rRkKmM])\s*(\d*)")
+_LIBRARY_OHMS = re.compile(
+    r"(?<![A-Za-z0-9.])(\d+(?:\.\d+)?)\s*([kKmM]?)\s*(?:[ΩΩ]|(?i:ohms?))(?![A-Za-z0-9])"
+)
+_DESCRIPTION_FIELD = re.compile(r"阻值[^\S\r\n]*[:：]([^;；\r\n]*)")
 
 
 class EvidenceError(Exception):
@@ -56,3 +64,47 @@ def read_ohms(value):
     if not match:
         return None
     return Decimal(match[1]) * (1000 if match[2] else 1)
+
+
+def parse_ohms(value) -> Optional[Decimal]:
+    """Parse a complete nominal resistance, preserving case-sensitive SI prefixes."""
+    text = str(value if value is not None else "").strip()
+    match = _EXPLICIT_OHMS.fullmatch(text)
+    if match:
+        number, prefix = match.groups()
+    else:
+        match = _RKM_OHMS.fullmatch(text)
+        if not match:
+            return None
+        whole, prefix, fraction = match.groups()
+        number = f"{whole}.{fraction}" if fraction else whole
+    try:
+        return Decimal(f"{number}e{_OHM_EXPONENTS[prefix]}")
+    except DecimalException:
+        return None
+
+
+def resolve_resistor_ohms(bom_row, props=None) -> tuple[Optional[Decimal], Optional[str]]:
+    """Resolve a BOM value, or trace a blank value to matching schematic library metadata."""
+    value = bom_row.get("Value")
+    if value is None:
+        return None, None
+    value = str(value).strip()
+    if value:
+        return parse_ohms(value), None
+    if not isinstance(props, dict) or str(props.get("Value") or "").strip():
+        return None, None
+    if any(str(bom_row.get(key) or "").strip() != str(props.get(key) or "").strip()
+           for key in ("Supplier Part", "Manufacturer Part")):
+        return None, None
+
+    matches = _LIBRARY_OHMS.findall(str(props.get("LCSC Part Name") or ""))
+    source = "LCSC Part Name"
+    if not matches:
+        source = "Description"
+        matches = [match for field in _DESCRIPTION_FIELD.findall(str(props.get(source) or ""))
+                   for match in _LIBRARY_OHMS.findall(field)]
+    values = {parse_ohms(f"{number}{prefix}") for number, prefix in matches}
+    if len(values) == 1 and None not in values:
+        return values.pop(), source
+    return None, None

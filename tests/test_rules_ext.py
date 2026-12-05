@@ -26,8 +26,8 @@ def component(ref, terminals, value="", **props):
     }
 
 
-def passive(ref, first, second, value):
-    return component(ref, [("1", first), ("2", second)], value)
+def passive(ref, first, second, value, **props):
+    return component(ref, [("1", first), ("2", second)], value, **props)
 
 
 def i2c_chip(ref="U1", pin_name="I2C1_SDA2", net="BUS_DATA", rail="3V3"):
@@ -39,9 +39,17 @@ def mcu(reset_net, reset_name="NRST"):
                      [(f"PA{index}", "") for index in range(10)])
 
 
+def ch340b(reset_net, **props):
+    pin_names = ("GND", "TXD", "RXD", "V3", "UD+", "UD-", "RST#", "NC", "CTS#", "DSR#",
+                 "RI#", "DCD#", "DTR#", "RTS#", "NC", "VCC")
+    nets = {"GND": "GND", "RST#": reset_net, "VCC": "3V3"}
+    return component("U1", [(name, nets.get(name, "")) for name in pin_names], **props)
+
+
 def run_checks(*parts, dnp=(), omissions=None, drift=None, ground="GND"):
     components = indexed_components({"components": dict(enumerate(parts))})
-    basis = {ref: bom_fields(part["props"]) for ref, part in components.items()}
+    basis = {ref: dict(bom_fields(part["props"]), **{"Manufacturer Part": part["props"].get("Manufacturer Part", "")})
+             for ref, part in components.items()}
     if drift:
         ref, changes = drift
         basis[ref].update(changes)
@@ -56,6 +64,9 @@ class ExtendedChecksTests(unittest.TestCase):
         self.assertEqual(set(item), set(finding("R-USBC-CC", "id", "", "pass", "")))
         self.assertEqual((item["category"], item["standardRef"]), EXT_RULES[rule])
         self.assertEqual(set(item["target"]), {"designator", "pin", "net"})
+
+    def assert_value_source(self, item, source, name):
+        self.assertEqual((item["evidence"]["valueSource"], item["evidence"]["lcscPartName"]), (source, name))
 
     def test_rule_catalog(self):
         self.assertEqual({rule: category for rule, (category, _) in EXT_RULES.items()}, {
@@ -117,6 +128,42 @@ class ExtendedChecksTests(unittest.TestCase):
                 self.assert_verdict(result, I2C, status, severity)
                 if status == "fail":
                     self.assertIn("并联等效阻值超出 1–22 kΩ", result["message"])
+
+    def test_i2c_library_pullups_contribute_to_parallel_resistance_and_repair(self):
+        name = "4.7KΩ(4701) ±1% 编带"
+        other_name = "1KΩ(1001) ±1% 编带"
+        pull = passive("R1", "3V3", "BUS_DATA", "", **{"LCSC Part Name": name, "Supplier Part": "C23162"})
+        other = passive("R2", "3V3", "BUS_DATA", "", **{"LCSC Part Name": other_name, "Supplier Part": "C21190"})
+        single, = run_checks(i2c_chip(), pull)
+        self.assert_verdict(single, I2C, "pass", "critical")
+        self.assert_value_source(single, "LCSC Part Name", name)
+        parallel, = run_checks(i2c_chip(), pull, other)
+        self.assert_verdict(parallel, I2C, "fail", "warning")
+        self.assertIn("824.6 Ω", parallel["message"])
+        self.assertEqual(parallel["evidence"]["resistorValueSources"], {
+            "R1": {"valueSource": "LCSC Part Name", "lcscPartName": name},
+            "R2": {"valueSource": "LCSC Part Name", "lcscPartName": other_name},
+        })
+        dnp, = run_checks(i2c_chip(), pull, dnp=("R1",))
+        self.assert_verdict(dnp, I2C, "fail", "critical", fixable=True)
+        self.assert_value_source(dnp, "LCSC Part Name", name)
+
+    def test_unverified_library_values_have_actionable_hints(self):
+        cases = ((I2C, i2c_chip(), "BUS_DATA", "critical"), (RESET, mcu("RESET"), "RESET", "warning"),
+                 (LED, component("LED1", [("A", "LED_A"), ("K", "GND")]), "LED_A", "warning"))
+        for rule, device, net, severity in cases:
+            for value, name, drift in (
+                ("TBD", "4.7kΩ", None), ("DNP", "4.7kΩ", None), ("", "1kΩ/10kΩ", None),
+                ("", "4.7kΩ", ("R1", {"Supplier Part": "C456"})),
+                ("", "4.7kΩ", ("R1", {"Manufacturer Part": "another-part"})),
+            ):
+                with self.subTest(rule=rule, value=value, name=name, drift=drift):
+                    pull = passive("R1", "3V3", net, value, **{"LCSC Part Name": name, "Manufacturer Part": "part"})
+                    check, = run_checks(device, pull, drift=drift)
+                    self.assert_verdict(check, rule, "unknown", severity)
+                    self.assertNotIn("valueSource", check["evidence"])
+                    self.assertIn("Value", check["fixHint"])
+                    self.assertIn("LCSC Part Name", check["fixHint"])
 
     def test_i2c_ignores_unconnected_muxed_and_unrelated_but_flags_dedicated_shorts(self):
         for name, net in (("SDA", ""), ("PB7/SDA", "GND"), ("PB7/SCL", "3V3"), ("USDA", "BUS_SDATA")):
@@ -244,6 +291,42 @@ class ExtendedChecksTests(unittest.TestCase):
                 result, = run_checks(mcu(net))
                 self.assert_verdict(result, RESET, "fail", severity)
 
+    def test_ch340b_unconnected_reset_accepts_only_whole_part_name(self):
+        for field, name, matched in (("Manufacturer Part", "CH340B", "CH340B"), ("Name", "WCH ch340b", "ch340b"),
+                                     ("Value", "CH340B", "CH340B"), ("DeviceName", "CH340B-SOP16", "CH340B"),
+                                     ("LCSC Part Name", "USB 转串口 (CH340B)", "CH340B")):
+            with self.subTest(field=field, name=name):
+                result, = run_checks(ch340b("", **{field: name}))
+                self.assert_verdict(result, RESET, "pass", "info")
+                self.assertEqual(result["target"]["pin"], "U1.7")
+                self.assertEqual(result["evidence"], {"internalResetPullup": True, "matchedPart": matched})
+                self.assertEqual(result["message"], f"U1（{matched}）的 RST# 引脚内置上拉，数据手册允许悬空。")
+                self.assertEqual(result["fixHint"], "")
+        for name in ("CH340C", "CH340B2", "XCH340B", "STM32G030", "ESP32", ""):
+            with self.subTest(name=name):
+                result, = run_checks(ch340b("", **{"Manufacturer Part": name}))
+                self.assert_verdict(result, RESET, "fail", "warning")
+                self.assertNotIn("internalResetPullup", result["evidence"])
+
+    def test_ch340b_connected_reset_retains_short_and_dnp_checks(self):
+        identity = {"Manufacturer Part": "CH340B"}
+        grounded, = run_checks(ch340b("GND", **identity))
+        self.assert_verdict(grounded, RESET, "fail", "critical")
+        zero_name = "0Ω ±5% 100mW"
+        zero = passive("R1", "RESET", "GND", "", **{"LCSC Part Name": zero_name})
+        shorted, = run_checks(ch340b("RESET", **identity), zero)
+        self.assert_verdict(shorted, RESET, "fail", "critical")
+        self.assert_value_source(shorted, "LCSC Part Name", zero_name)
+        pull = passive("R1", "3V3", "RESET", "", Description="阻值：4.7kΩ；精度:1%")
+        dnp, = run_checks(ch340b("RESET", **identity), pull, dnp=("R1",))
+        self.assert_verdict(dnp, RESET, "fail", "critical", fixable=True)
+        self.assert_value_source(dnp, "Description", "")
+        for result in (grounded, shorted, dnp):
+            self.assertNotIn("internalResetPullup", result["evidence"])
+        fitted, = run_checks(mcu("RESET"), pull)
+        self.assert_verdict(fitted, RESET, "pass", "warning")
+        self.assert_value_source(fitted, "Description", "")
+
     def test_reset_unverified_pullup_needs_valid_capacitor_or_external_driver(self):
         parts = (mcu("RESET"), passive("R1", "3V3", "RESET", "TBD"))
         for extra, status in (((), "unknown"), ((passive("C1", "RESET", "GND", "TBD"),), "unknown"),
@@ -336,6 +419,23 @@ class ExtendedChecksTests(unittest.TestCase):
                 self.assert_verdict(result, LED, status, "warning")
                 if status == "fail":
                     self.assertIn("低于 22 Ω", result["message"])
+
+    def test_led_library_values_enforce_minimum_and_dnp_repair_gate(self):
+        led = component("LED1", [("A", "LED_A"), ("K", "GND")])
+        for name, supplier, status, severity in (
+            ("330Ω(3300) ±1% 编带", "C23138", "pass", "warning"),
+            ("100Ω(1000) ±1% 编带", "C22775", "pass", "warning"),
+            ("10Ω(10R0) 100mW", "C22859", "fail", "warning"),
+            ("0Ω ±5% 100mW", "C21189", "fail", "critical"),
+        ):
+            with self.subTest(name=name):
+                limit = passive("R1", "5V", "LED_A", "", **{"LCSC Part Name": name, "Supplier Part": supplier})
+                fitted, = run_checks(led, limit)
+                self.assert_verdict(fitted, LED, status, severity)
+                self.assert_value_source(fitted, "LCSC Part Name", name)
+                dnp, = run_checks(led, limit, dnp=("R1",))
+                self.assert_verdict(dnp, LED, "fail", "warning", fixable=status == "pass")
+                self.assert_value_source(dnp, "LCSC Part Name", name)
 
     def test_led_omitted_resistor_gates_repair(self):
         led = component("LED1", [("A", "LED_A"), ("K", "GND")])

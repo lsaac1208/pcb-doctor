@@ -3,7 +3,7 @@
 from decimal import Decimal
 import re
 
-from . import EvidenceError, RD_OHMS, SCHEMA, bom_items, read_ohms
+from . import EvidenceError, RD_OHMS, SCHEMA, bom_items, parse_ohms, resolve_resistor_ohms
 from .repair import build_plan
 
 
@@ -16,7 +16,7 @@ RULES = {
 }
 POWER_PIN = re.compile(r"V_?(?:DD[A-Z0-9_]*|CC[A-Z0-9_]*|IN[0-9]*|BUS|BAT)|\+?\d+(?:V\d+|(?:\.\d+)?V)")
 GROUND_PIN = re.compile(r"(?:[ADP]?GND|VSS[A-Z0-9]*)(?:[0-9]+)?")
-VOLTAGE_FIELDS = ("Voltage-Supply(Max)", "Rated Voltage", "Voltage Rating")
+VOLTAGE_FIELDS = ("Voltage-Supply(Max)", "Rated Voltage", "Voltage Rated", "Voltage Rating")
 
 
 def finding(rule, identifier, title, status, message, *, severity="critical",
@@ -82,11 +82,11 @@ def bom_fields(props):
 
 
 def resistor_ohms(value):
-    value = re.sub(r"\s+", "", value).lower()
-    marking = re.fullmatch(r"(\d+)([rk])(\d*)", value)
-    if marking:
-        return Decimal(f"{marking[1]}.{marking[3] or '0'}") * (1000 if marking[2] == "k" else 1)
-    return read_ohms(value)
+    return parse_ohms(value)
+
+
+def resistor_source_evidence(props, source):
+    return {"valueSource": source, "lcscPartName": str(props.get("LCSC Part Name") or "")} if source else {}
 
 
 def usb_checks(components, basis, effective, omissions, connector, ground):
@@ -115,9 +115,18 @@ def usb_checks(components, basis, effective, omissions, connector, ground):
             continue
         grounded = any(pin["name"].upper() == "GND" and pin["net"] == ground for pin in terminals)
         cc_nets = frozenset(pin[0]["net"] for pin in cc)
-        bridge = [resistor for resistor in resistors.get(cc_nets, []) if resistor in effective
-                  and resistor_ohms(effective[resistor]["Value"]) == 0]
-        tied = len(cc_nets) == 1 or bool(bridge)
+        tied = len(cc_nets) == 1
+        bridge_evidence = {}
+        for resistor in resistors.get(cc_nets, []):
+            if resistor not in effective:
+                continue
+            props = components[resistor]["props"]
+            ohms, source = resolve_resistor_ohms(effective[resistor], props)
+            if ohms == 0:
+                tied = True
+                if source:
+                    bridge_evidence = dict(resistor_source_evidence(props, source), bridgeResistor=resistor)
+                    break
         for matches in cc:
             pin = matches[0]
             net, number, role = pin["net"], pin["number"], pin["name"].upper()
@@ -127,7 +136,7 @@ def usb_checks(components, basis, effective, omissions, connector, ground):
             all_resistors = resistors.get(frozenset((net, ground)), [])
             fitted = [candidate for candidate in all_resistors if candidate in effective]
             candidates = fitted or all_resistors
-            evidence = {"resistors": all_resistors, "installedResistors": fitted}
+            evidence = {"resistors": all_resistors, "installedResistors": fitted, **bridge_evidence}
             fixable = False
             hint = "核对 CC 接线，并为每个 CC 引脚提供独立的 5.1 kΩ 对地下拉。"
             if not grounded:
@@ -142,8 +151,10 @@ def usb_checks(components, basis, effective, omissions, connector, ground):
                 props = components[resistor]["props"]
                 evidence.update(bom_evidence(resistor, props, basis, effective))
                 net_fields = bom_fields(props)
-                part_value = resistor_ohms(evidence["value"])
-                net_value = resistor_ohms(net_fields["Value"])
+                part = effective.get(resistor, basis.get(resistor, {}))
+                part_value, source = resolve_resistor_ohms(part, props)
+                net_value = part_value if source else resistor_ohms(net_fields["Value"])
+                evidence.update(resistor_source_evidence(props, source))
                 supplier = evidence["supplierPart"]
                 if resistor not in basis:
                     status, message = "unknown", f"基础 BOM 缺少下拉电阻 {resistor}。"

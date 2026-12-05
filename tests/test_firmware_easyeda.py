@@ -27,8 +27,13 @@ def part(ref, *terminals):
     }
 
 
-def bom(values):
-    return HEADER + "".join(f"{ref},1,{value},,,\n" for ref, value in values.items())
+def bom(values, identities=None):
+    identities = identities or {}
+    rows = []
+    for ref, value in values.items():
+        manufacturer, supplier = identities.get(ref, ("", ""))
+        rows.append(f"{ref},1,{value},,{manufacturer},{supplier}\n")
+    return HEADER + "".join(rows)
 
 
 def findings(report):
@@ -66,6 +71,7 @@ class EasyEDAFirmwareTests(unittest.TestCase):
             "R2": part("R2", ("1", "clock"), ("2", "3V3")),
         }
         self.values = {"MCU": "", "S1": "", "R1": "4k7", "R2": "4.7kΩ"}
+        self.identities = {}
         self.evidence = {
             "schema": SCHEMA, "project": "Test", "schematic": "Sheet",
             "variant": {"text": "Target"},
@@ -81,9 +87,9 @@ class EasyEDAFirmwareTests(unittest.TestCase):
         }
 
     def check(self, **kwargs):
-        self.evidence["basisBom"] = bom(self.values)
+        self.evidence["basisBom"] = bom(self.values, self.identities)
         self.evidence["effectiveBom"] = bom({ref: value for ref, value in self.values.items()
-                                            if ref not in self.evidence["omittedRefs"]})
+                                            if ref not in self.evidence["omittedRefs"]}, self.identities)
         return check_easyeda_firmware(self.evidence, self.manifest, **kwargs)
 
     def test_healthy_formats_and_pin_selectors(self):
@@ -133,6 +139,50 @@ class EasyEDAFirmwareTests(unittest.TestCase):
         self.assertEqual(checks["FW-EEDA-FIT-S1"]["severity"], "critical")
         self.assertIn("DNP", checks["FW-EEDA-FIT-S1"]["message"])
         self.assertEqual(checks["FW-EEDA-PULLUP-primary-sda"]["status"], "fail")
+
+    def test_library_pullups_record_evidence_for_each_resistor(self):
+        name = "4.7KΩ(4701) ±1% 编带"
+        self.values.update(R1="", R2="", R3="")
+        self.components["R3"] = part("R3", ("1", "3V3"), ("2", "data"))
+        self.components["R1"]["props"].update(Value="", **{
+            "LCSC Part Name": name, "Manufacturer Part": "0603WAF4701T5E", "Supplier Part": "C23162",
+        })
+        self.identities["R1"] = ("0603WAF4701T5E", "C23162")
+        self.components["R2"]["props"].update(Description="额定电压:75V;阻值：4.7kΩ；")
+        self.components["R3"]["props"].update(**{"LCSC Part Name": name})
+        checks = findings(self.check())
+        for signal, expected_ohms, sources in (
+            ("sda", 2350, [("R1", "LCSC Part Name", name), ("R3", "LCSC Part Name", name)]),
+            ("scl", 4700, [("R2", "Description", "")]),
+        ):
+            with self.subTest(signal=signal):
+                check = checks[f"FW-EEDA-PULLUP-primary-{signal}"]
+                self.assertEqual(check["status"], "pass")
+                self.assertEqual(check["evidence"]["equivalentOhms"], expected_ohms)
+                resistors = check["evidence"]["resistors"]
+                self.assertEqual([(r["designator"], r["valueSource"], r["lcscPartName"]) for r in resistors], sources)
+        self.evidence["omittedRefs"] = ["R1", "R3"]
+        check = findings(self.check())["FW-EEDA-PULLUP-primary-sda"]
+        self.assertEqual(check["status"], "fail")
+        self.assertEqual(check["evidence"]["resistors"], [])
+
+    def test_library_pullup_blocks_ambiguity_explicit_markers_and_identity_drift(self):
+        props = self.components["R1"]["props"]
+        props.update(Description="阻值:4.7kΩ;", **{"Manufacturer Part": "4701", "Supplier Part": "C23162"})
+        for value, name, identity in (
+            ("TBD", "4.7kΩ", ("4701", "C23162")), ("DNP", "4.7kΩ", ("4701", "C23162")),
+            ("", "1kΩ/10kΩ", ("4701", "C23162")),
+            ("", "4.7kΩ", ("4701", "C21190")), ("", "4.7kΩ", ("1001", "C23162")),
+        ):
+            with self.subTest(value=value, name=name, identity=identity):
+                props["LCSC Part Name"] = name
+                self.values["R1"] = value
+                self.identities["R1"] = identity
+                check = findings(self.check())["FW-EEDA-PULLUP-primary-sda"]
+                self.assertEqual(check["status"], "unknown")
+                resistor, = check["evidence"]["resistors"]
+                self.assertIsNone(resistor["ohms"])
+                self.assertNotIn("valueSource", resistor)
 
     def test_zero_missing_bad_and_parallel_pullups(self):
         for value, expected in (("0Ω", ("fail", "critical")), ("unreadable", ("unknown", "critical"))):

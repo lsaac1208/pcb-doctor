@@ -1,5 +1,6 @@
 import contextlib
 import copy
+from decimal import Decimal, Inexact, localcontext
 import io
 import json
 import os
@@ -12,7 +13,7 @@ from types import ModuleType
 import unittest
 from unittest.mock import patch
 
-from pcb_doctor import bom_items
+from pcb_doctor import bom_items, parse_ohms, read_ohms, resolve_resistor_ohms
 from pcb_doctor.diff import compare
 from pcb_doctor.repair import fix, project_digest
 from pcb_doctor.rules import audit
@@ -46,6 +47,52 @@ def run_cli(*args, code=0):
     if run.returncode != code:
         raise AssertionError(f"Expected exit {code}, got {run.returncode}\n{run.stdout}\n{run.stderr}")
     return json.loads(run.stdout)
+
+
+class ResistorValueTests(unittest.TestCase):
+    def test_parse_complete_resistance_and_preserve_legacy_reader(self):
+        for value, expected in ((" 4.7 kΩ ", "4700"), ("4k7", "4700"), ("4K7", "4700"),
+                                ("0R", "0"), ("22R", "22"), ("1M5", "1500000"),
+                                ("1m5", "0.0015"), ("1 mΩ", "0.001"), ("1 Mohms", "1000000"),
+                                ("330 OHMS", "330"), ("100 ohm", "100"), ("0", "0")):
+            with self.subTest(value=value):
+                self.assertEqual(parse_ohms(value), Decimal(expected))
+        for value in (None, "", "TBD", "DNP", "unmarked", "1kΩ/10kΩ", "1kΩ ±1%", "100mW", "75V", "1 00"):
+            with self.subTest(value=value):
+                self.assertIsNone(parse_ohms(value))
+        with localcontext() as context:
+            context.prec = 2
+            context.traps[Inexact] = True
+            self.assertEqual(parse_ohms("123.45MΩ"), Decimal("123450000"))
+        self.assertEqual(read_ohms("4.7KΩ"), Decimal(4700))
+        self.assertIsNone(read_ohms("4K7"))
+
+    def test_resolver_uses_unique_resistance_from_identical_parts(self):
+        row = {"Value": " ", "Supplier Part": " C23162", "Manufacturer Part": "0603WAF4701T5E "}
+        props = {"Value": "", "Supplier Part": "C23162", "Manufacturer Part": "0603WAF4701T5E"}
+        for name, description, expected in (
+            ("0603 4.7KΩ(4701) ±1% 100mW 75V", "阻值:10kΩ;", (Decimal(4700), "LCSC Part Name")),
+            ("4.7KΩ(4701) / 4700 ohms", "", (Decimal(4700), "LCSC Part Name")),
+            ("0603 (4701) ±1% 75V", "阻值：4.7kΩ；额定电压:75V", (Decimal(4700), "Description")),
+            ("1kΩ/10kΩ", "阻值:4.7kΩ;", (None, None)),
+            ("", "阻值:1kΩ/10kΩ;", (None, None)),
+            ("", "阻值:4701;备注: 1kΩ", (None, None)),
+            ("", "精度:1%; 阻值:4.7k; 备注: 1kΩ", (None, None)),
+            ("", "阻值:\n备注:1kΩ", (None, None)),
+        ):
+            with self.subTest(name=name, description=description):
+                self.assertEqual(resolve_resistor_ohms(row, dict(props, **{
+                    "LCSC Part Name": name, "Description": description,
+                })), expected)
+        props["LCSC Part Name"] = "4.7KΩ(4701) ±1% 编带"
+        for value, ohms in (("TBD", None), ("DNP", None), ("unmarked", None), ("10k", Decimal(10000))):
+            with self.subTest(value=value):
+                self.assertEqual(resolve_resistor_ohms(dict(row, Value=value), props), (ohms, None))
+        for drift in ({"Value": "4.7k"}, {"Supplier Part": "C21190"}, {"Manufacturer Part": "different"}):
+            with self.subTest(drift=drift):
+                self.assertEqual(resolve_resistor_ohms(row, dict(props, **drift)), (None, None))
+        self.assertEqual(resolve_resistor_ohms(row), (None, None))
+        self.assertEqual(resolve_resistor_ohms({}, {"LCSC Part Name": "4.7kΩ"}), (None, None))
 
 
 class AuditTests(unittest.TestCase):
@@ -96,6 +143,52 @@ class AuditTests(unittest.TestCase):
         data["basisBom"] += "3\t1\t0Ω\tR3\tR0603\t0R\t0R\tUNI-ROYAL\tC23186\tLCSC\n"
         data["effectiveBom"] = data["basisBom"]
         self.assertEqual(len(findings(audit(data), "R-USBC-CC", "fail")), 2)
+
+        bridge["props"].update(Value="", **{"Manufacturer Part": "0R", "LCSC Part Name": "0Ω ±5% 100mW"})
+        data["basisBom"] = data["basisBom"].replace("\tR3\tR0603\t0R\t", "\tR3\tR0603\t\t")
+        data["effectiveBom"] = data["basisBom"]
+        failures = findings(audit(data), "R-USBC-CC", "fail")
+        self.assertEqual(len(failures), 2)
+        for failure in failures:
+            self.assertEqual(failure["evidence"]["bridgeResistor"], "R3")
+            self.assertEqual(failure["evidence"]["valueSource"], "LCSC Part Name")
+            self.assertEqual(failure["evidence"]["lcscPartName"], "0Ω ±5% 100mW")
+
+    def test_usb_fallback_preserves_dnp_repair_and_blocks_drift(self):
+        data = load(USB / "r2-dnp.json")
+        for component in (components(data)[ref] for ref in ("R1", "R2")):
+            component["props"]["Value"] = ""
+        for bom in ("basisBom", "effectiveBom"):
+            data[bom] = data[bom].replace("\tR0603\t5.1kΩ\t", "\tR0603\t\t")
+        passed, missing = findings(audit(data), "R-USBC-CC")
+        self.assertEqual((passed["status"], missing["status"], missing["fixable"]), ("pass", "fail", True))
+        for check in (passed, missing):
+            self.assertEqual(check["evidence"]["valueSource"], "LCSC Part Name")
+            self.assertEqual(check["evidence"]["lcscPartName"], "厚膜电阻 5.1kΩ ±1%")
+
+        for original, changed in (("C23186", "C999"), ("0603WAF5101T5E", "another-part")):
+            with self.subTest(changed=changed):
+                drift = {bom: data[bom].replace(original, changed) for bom in ("basisBom", "effectiveBom")}
+                fitted, dnp = findings(audit(dict(data, **drift)), "R-USBC-CC")
+                self.assertEqual((fitted["status"], dnp["status"], dnp["fixable"]), ("unknown", "fail", False))
+                self.assertNotIn("valueSource", fitted["evidence"])
+                self.assertNotIn("valueSource", dnp["evidence"])
+
+    def test_easyeda_voltage_rated_in_power_audit(self):
+        for ref, rating, status, nominal in (("C1", "6.3V", "fail", 5), ("C2", "6.3V", "pass", 3.3),
+                                             ("C1", "10V", "pass", 5), ("C1", "50V", "pass", 5),
+                                             ("C1", "16VDC", "pass", 5), ("C1", "TBD", "unknown", 5)):
+            with self.subTest(ref=ref, rating=rating):
+                data = load(POWER / "healthy.json")
+                props = components(data)[ref]["props"]
+                del props["Voltage Rating"]
+                props["Voltage Rated"] = rating
+                check, = [item for item in findings(audit(data), "R-PWR-DECOUP")
+                          if item["id"].endswith(f"-VOLTAGE-{ref}")]
+                self.assertEqual((check["status"], check["severity"]), (status, "warning"))
+                self.assertEqual(check["evidence"]["ratings"], {"Voltage Rated": rating})
+                self.assertEqual(check["evidence"]["nominalVoltage"], nominal)
+                self.assertAlmostEqual(check["evidence"]["minimumVoltage"], 1.5 * nominal)
 
     def test_power_dnp_low_voltage_and_bom_drift(self):
         healthy = audit(load(POWER / "healthy.json"))

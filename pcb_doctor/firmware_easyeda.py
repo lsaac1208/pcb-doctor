@@ -5,9 +5,9 @@ from decimal import Decimal, DecimalException
 from fractions import Fraction
 import re
 
-from . import EvidenceError, SCHEMA, bom_items, read_ohms
+from . import EvidenceError, SCHEMA, bom_items, resolve_resistor_ohms
 from .pcb_sync import inspect_project_pcb
-from .rules import GROUND_PIN, POWER_PIN, between, indexed_components, pins
+from .rules import GROUND_PIN, POWER_PIN, between, indexed_components, pins, resistor_source_evidence
 
 
 MANIFEST_SCHEMA = "pcb-doctor/firmware-manifest/v1"
@@ -293,26 +293,18 @@ class _Topology:
                 other = next(iter(terminals - {net}))
                 candidates.extend((ref, other) for ref in refs if ref in self.effective)
             for ref, other in sorted(candidates):
-                value = self.effective[ref]["Value"]
-                marking = re.fullmatch(r"(\d+)([rk])(\d*)", value, flags=re.I)
-                if marking:
-                    value_for_parse = f"{marking[1]}.{marking[3] or '0'}"
-                    if marking[2].lower() == "k":
-                        value_for_parse += "k"
-                else:
-                    value_for_parse = value
-                try:
-                    resistance = read_ohms(value_for_parse)
-                except DecimalException:
-                    resistance = None
-                terminals = [self.pin(ref, pin["number"]) for pin in pins(self.components[ref])]
+                part = self.effective[ref]
+                component = self.components[ref]
+                resistance, source = resolve_resistor_ohms(part, component["props"])
+                terminals = [self.pin(ref, pin["number"]) for pin in pins(component)]
                 pad_status = _status(*(_pad(self.pcb, ref, pin) if pin else "unknown" for pin in terminals))
                 rail_level = self.level(other)
                 if rail_level == 0 and resistance != 0:
                     continue
-                data["resistors"].append({"designator": ref, "rail": other, "value": value,
+                data["resistors"].append({"designator": ref, "rail": other, "value": part["Value"],
                                           "railLevel": rail_level, "ohms": resistance,
-                                          "pcbStatus": pad_status})
+                                          "pcbStatus": pad_status,
+                                          **resistor_source_evidence(component["props"], source)})
         entries = data["resistors"]
         pad_status = _status(_pad(self.pcb, mcu, host), *(row["pcbStatus"] for row in entries))
         valid = [row for row in entries if row["railLevel"] == 1 and row["ohms"] is not None]
@@ -343,7 +335,7 @@ class _Topology:
                 status, message, severity = "fail", "并联等效阻值超出要求范围。", "warning"
         for row in entries:
             if row["ohms"] is not None:
-                row["ohms"] = str(row["ohms"])
+                row["ohms"] = format(row["ohms"], "f")
         return _finding(f"PULLUP-{bus_name}-{signal}", f"{bus_name} {signal.upper()} 上拉",
                         status, message, data=data, severity=severity)
 
