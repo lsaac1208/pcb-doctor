@@ -665,19 +665,23 @@ class ReportHtmlTests(unittest.TestCase):
                     "lcscPartName": "AMS1117-<3.3>",
                     "internalResetPullup": "10k & 5%",
                     "matchedPart": PAYLOAD,
+                    "bridgeResistor": "R9<0>",
+                    "resistorValueSources": {"R2": {"valueSource": "LCSC Part Name"}},
                 },
             }],
         })
         self.assert_balanced(page)
         self.assert_offline(page)
-        for label in ("阻值来源", "立创器件名", "内置复位上拉", "匹配型号"):
+        for label in ("阻值来源", "立创器件名", "内置复位上拉", "匹配型号", "桥接电阻", "各电阻阻值来源"):
             self.assertIn(f'<th scope="row">{label}</th>', page)
-        for key in ("valueSource", "lcscPartName", "internalResetPullup", "matchedPart"):
+        for key in ("valueSource", "lcscPartName", "internalResetPullup", "matchedPart",
+                    "bridgeResistor", "resistorValueSources"):
             self.assertNotIn(f'<th scope="row">{key}</th>', page)
         self.assertNotIn(PAYLOAD, page)
         self.assertGreaterEqual(page.count("&lt;script&gt;alert(1)&lt;/script&gt;"), 2)
         self.assertIn("AMS1117-&lt;3.3&gt;", page)
         self.assertIn("10k &amp; 5%", page)
+        self.assertIn("R9&lt;0&gt;", page)
 
 
 if __name__ == "__main__":

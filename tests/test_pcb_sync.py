@@ -326,6 +326,7 @@ class PCBSyncTests(unittest.TestCase):
         dev_blank = "dev-blank"
         dev_cleared = "dev-cleared"
         dev_overwritten = "dev-overwritten"
+        dev_same_id_cleared = "dev-same-id-cleared"
         self.board.write_text("\n".join((
             record("DOCHEAD", "FP-LIB", {"docType": "FOOTPRINT", "uuid": fp_lib}),
             record("PAD", "lib-1", {"num": "1"}),
@@ -354,6 +355,9 @@ class PCBSyncTests(unittest.TestCase):
             record("DOCHEAD", "DEV-OVER", {"docType": "DEVICE", "uuid": dev_overwritten}),
             record("META", "META", {"attributes": {"Footprint": fp_lib}}),
             record("META", "LATER", {"title": "no-footprint", "attributes": {"Supplier": "LCSC"}}),
+            record("DOCHEAD", "DEV-SAME-CLR", {"docType": "DEVICE", "uuid": dev_same_id_cleared}),
+            record("META", "META", {"attributes": {"Footprint": fp_lib}}),
+            record("META", "META", {"title": "no-footprint", "attributes": {"Supplier": "LCSC"}}),
             record("DOCHEAD", "PCB", {"docType": "PCB", "uuid": "pcb-1"}),
             record("COMPONENT", "u1", {"x": 10, "y": 20, "angle": 90}),
             record("ATTR", "u1-ref", {"parentId": "u1", "key": "Designator", "value": "U1"}),
@@ -377,6 +381,9 @@ class PCBSyncTests(unittest.TestCase):
             record("COMPONENT", "u6", {}),
             record("ATTR", "u6-ref", {"parentId": "u6", "key": "Designator", "value": "U6"}),
             record("ATTR", "u6-dev", {"parentId": "u6", "key": "Device", "value": dev_overwritten}),
+            record("COMPONENT", "u7", {}),
+            record("ATTR", "u7-ref", {"parentId": "u7", "key": "Designator", "value": "U7"}),
+            record("ATTR", "u7-dev", {"parentId": "u7", "key": "Device", "value": dev_same_id_cleared}),
         )), encoding="utf-8")
         components = parse_epcb2(self.board)["components"]
         self.assertEqual(components["U1"]["footprintUuid"], fp_lib)
@@ -384,11 +391,79 @@ class PCBSyncTests(unittest.TestCase):
         self.assertEqual((components["U2"]["footprintUuid"], components["U2"]["padCount"]), (fp_other, 1))
         self.assertEqual(components["U5"]["footprintUuid"], fp_other)
         self.assertEqual(components["U5"]["padCount"], 1)
+        # Different-ID META without Footprint must not clear META("META")'s valid footprint.
+        self.assertEqual((components["U6"]["footprintUuid"], components["U6"]["padCount"]), (fp_lib, 2))
         self.assertEqual(components["DN1"]["footprintUuid"], "")
         self.assertEqual(components["DN1"]["padCount"], 0)
-        for ref in ("U3", "U4", "U6"):
+        for ref in ("U3", "U4", "U7"):
             self.assertEqual(components[ref]["footprintUuid"], "")
             self.assertEqual(components[ref]["padCount"], 0)
+
+    def test_device_meta_eventual_consistency_singleton_and_process_mark_guard(self):
+        fp_attr_id = self.attr_id(CONNECTOR, "Footprint")
+        # 1. Newer ticket tombstone/update beats stale lower-ticket META, and smaller client wins ties.
+        self.append(
+            log_line("ATTR", fp_attr_id, "null"),
+            record("DOCHEAD", "J1-DEV-NEW", {"docType": "DEVICE", "uuid": J1_DEVICE, "client": "b-client"}),
+            json.dumps({"type": "META", "id": "META", "ticket": 200000}) + "||" + json.dumps({"attributes": {"Footprint": "drifted-fp"}}) + "|",
+            record("DOCHEAD", "J1-DEV-OLD", {"docType": "DEVICE", "uuid": J1_DEVICE, "client": "a-client"}),
+            json.dumps({"type": "META", "id": "META", "ticket": 199999}) + "||" + json.dumps({"attributes": {"Footprint": J1_FOOTPRINT}}) + "|",
+        )
+        self.assertEqual(parse_epcb2(self.board)["components"]["J1"]["footprintUuid"], "drifted-fp")
+        self.assertEqual(self.check()["status"], "fail")
+
+        # Same ticket: smaller client ("a-client" < "b-client") wins.
+        self.append(
+            record("DOCHEAD", "J1-DEV-TIE", {"docType": "DEVICE", "uuid": J1_DEVICE, "client": "a-client"}),
+            json.dumps({"type": "META", "id": "META", "ticket": 200000}) + "||" + json.dumps({"attributes": {"Footprint": "a-client-fp"}}) + "|",
+            record("DOCHEAD", "J1-DEV-TIE2", {"docType": "DEVICE", "uuid": J1_DEVICE, "client": "z-client"}),
+            json.dumps({"type": "META", "id": "META", "ticket": 200000}) + "||" + json.dumps({"attributes": {"Footprint": J1_FOOTPRINT}}) + "|",
+        )
+        self.assertEqual(parse_epcb2(self.board)["components"]["J1"]["footprintUuid"], "a-client-fp")
+
+        # Newer tombstone cannot be resurrected by an older META.
+        self.append(
+            record("DOCHEAD", "J1-DEV-TOMB", {"docType": "DEVICE", "uuid": J1_DEVICE, "client": "a-client"}),
+            json.dumps({"type": "META", "id": "META", "ticket": 200005}) + "||null|",
+            json.dumps({"type": "META", "id": "META", "ticket": 200001}) + "||" + json.dumps({"attributes": {"Footprint": J1_FOOTPRINT}}) + "|",
+        )
+        self.assertEqual(parse_epcb2(self.board)["components"]["J1"]["footprintUuid"], "")
+        self.assertEqual(self.check()["status"], "fail")
+
+        # Singleton META omitting outer "id" resolves cleanly, and DELETE_DOC clears it.
+        self.append(
+            record("DOCHEAD", "J1-DEV-SING", {"docType": "DEVICE", "uuid": J1_DEVICE, "client": "a-client"}),
+            json.dumps({"type": "META", "ticket": 200010}) + "||" + json.dumps({"attributes": {"Footprint": J1_FOOTPRINT}}) + "|",
+        )
+        self.assertEqual(parse_epcb2(self.board)["components"]["J1"]["footprintUuid"], J1_FOOTPRINT)
+        self.assertEqual(self.check()["status"], "pass")
+
+        self.append(
+            record("DOCHEAD", "J1-DEV-DEL", {"docType": "DEVICE", "uuid": J1_DEVICE, "client": "a-client"}),
+            json.dumps({"type": "DELETE_DOC", "ticket": 200020}) + "||{}|",
+            json.dumps({"type": "META", "id": "META", "ticket": 200015}) + "||" + json.dumps({"attributes": {"Footprint": J1_FOOTPRINT}}) + "|",
+        )
+        self.assertEqual(parse_epcb2(self.board)["components"]["J1"]["footprintUuid"], "")
+        self.assertEqual(self.check()["status"], "fail")
+
+        # 2. Historical corrupt Footprint: 123 fixed by later record or ignored when explicit ATTR exists.
+        self.append(
+            record("DOCHEAD", "J1-DEV-CORR", {"docType": "DEVICE", "uuid": J1_DEVICE, "client": "a-client"}),
+            json.dumps({"type": "META", "id": "META", "ticket": 200030}) + "||" + json.dumps({"attributes": {"Footprint": 123}}) + "|",
+            json.dumps({"type": "META", "id": "META", "ticket": 200031}) + "||" + json.dumps({"attributes": {"Footprint": J1_FOOTPRINT}}) + "|",
+        )
+        self.assertEqual(parse_epcb2(self.board)["components"]["J1"]["footprintUuid"], J1_FOOTPRINT)
+
+        # 3. Extra component with ATTR(Device) whose footprint is unresolved must NOT pass as a process mark.
+        self.append(
+            record("DOCHEAD", "PCB-CONT", {"docType": "PCB", "uuid": "66ca923537ac7ac5"}),
+            record("COMPONENT", "extra-dev", {}),
+            record("ATTR", "extra-dev-ref", {"parentId": "extra-dev", "key": "Designator", "value": "U99"}),
+            record("ATTR", "extra-dev-id", {"parentId": "extra-dev", "key": "Device", "value": "missing-device-uuid"}),
+        )
+        extra_report = self.check()
+        self.assertEqual(extra_report["status"], "fail")
+        self.assertEqual([item["id"] for item in extra_report["checks"]], ["PCB-SYNC-EXTRA-U99"])
 
     def test_device_meta_payload_must_be_object_or_tombstone(self):
         self.board.write_text("\n".join((

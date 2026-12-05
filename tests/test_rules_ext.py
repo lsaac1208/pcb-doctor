@@ -148,6 +148,27 @@ class ExtendedChecksTests(unittest.TestCase):
         self.assert_verdict(dnp, I2C, "fail", "critical", fixable=True)
         self.assert_value_source(dnp, "LCSC Part Name", name)
 
+        # Mixed explicit + fallback parallel resistors must not paste R2's source onto top-level R1 evidence.
+        explicit = passive("R1", "3V3", "BUS_DATA", "4.7k")
+        fallback_r2 = passive("R2", "3V3", "BUS_DATA", "", **{"LCSC Part Name": "10kΩ ±1%"})
+        mixed, = run_checks(i2c_chip(), explicit, fallback_r2)
+        self.assert_verdict(mixed, I2C, "pass", "critical")
+        self.assertEqual(mixed["evidence"]["value"], "4.7k")
+        self.assertNotIn("valueSource", mixed["evidence"])
+        self.assertNotIn("lcscPartName", mixed["evidence"])
+        self.assertEqual(mixed["evidence"]["resistorValueSources"], {
+            "R2": {"valueSource": "LCSC Part Name", "lcscPartName": "10kΩ ±1%"},
+        })
+
+        # Two high-value pull-ups plus an unknown parallel resistor cannot be proven above 22 kΩ.
+        high_mixed, = run_checks(
+            i2c_chip(),
+            passive("R1", "3V3", "BUS_DATA", "100k"),
+            passive("R2", "3V3", "BUS_DATA", "100k"),
+            passive("R3", "3V3", "BUS_DATA", "TBD"),
+        )
+        self.assert_verdict(high_mixed, I2C, "unknown", "critical")
+
     def test_unverified_library_values_have_actionable_hints(self):
         cases = ((I2C, i2c_chip(), "BUS_DATA", "critical"), (RESET, mcu("RESET"), "RESET", "warning"),
                  (LED, component("LED1", [("A", "LED_A"), ("K", "GND")]), "LED_A", "warning"))
@@ -326,6 +347,20 @@ class ExtendedChecksTests(unittest.TestCase):
         fitted, = run_checks(mcu("RESET"), pull)
         self.assert_verdict(fitted, RESET, "pass", "warning")
         self.assert_value_source(fitted, "Description", "")
+
+        # One valid pull-up paired with an ambiguous parallel pull-up or pulldown must stay unknown.
+        mixed_pull, = run_checks(
+            mcu("RESET"),
+            passive("R1", "3V3", "RESET", "", **{"LCSC Part Name": "10kΩ ±1%"}),
+            passive("R2", "3V3", "RESET", "", **{"LCSC Part Name": "1kΩ/10kΩ"}),
+        )
+        self.assert_verdict(mixed_pull, RESET, "unknown", "warning")
+        mixed_pulldown, = run_checks(
+            mcu("RESET"),
+            passive("R1", "3V3", "RESET", "", **{"LCSC Part Name": "10kΩ ±1%"}),
+            passive("R2", "RESET", "GND", "", **{"LCSC Part Name": "0Ω/10kΩ"}),
+        )
+        self.assert_verdict(mixed_pulldown, RESET, "unknown", "warning")
 
     def test_reset_unverified_pullup_needs_valid_capacitor_or_external_driver(self):
         parts = (mcu("RESET"), passive("R1", "3V3", "RESET", "TBD"))

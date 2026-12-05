@@ -126,10 +126,12 @@ def _resolve_resistors(refs, components, bom):
 def _add_resistor_sources(evidence, selected, resolved, components):
     sources = {ref: resistor_source_evidence(components[ref]["props"], source)
                for ref, (_, source) in resolved.items() if source}
-    if sources:
-        evidence.update(sources[selected] if selected in sources else next(iter(sources.values())))
-        if sources.keys() != {selected}:
-            evidence["resistorValueSources"] = sources
+    if not sources:
+        return
+    if selected in sources:
+        evidence.update(sources[selected])
+    if sources.keys() != {selected}:
+        evidence["resistorValueSources"] = sources
 
 
 def _i2c_checks(components, basis, effective, omissions, terminals, connections, rails, resistors, ground):
@@ -185,7 +187,7 @@ def _i2c_checks(components, basis, effective, omissions, terminals, connections,
                     eq = +eq
                 else:
                     eq = valid_ohms[0]
-                if eq < 1_000 or (eq > 22_000 and (multiple or not unknown)):
+                if eq < 1_000 or (eq > 22_000 and not unknown):
                     kind = "并联等效阻值" if multiple else "阻值"
                     severity, message = "warning", f"{net} 上已装配的上拉电阻{kind}超出 1–22 kΩ（{eq:.4g} Ω）。"
                 elif unknown:
@@ -314,6 +316,7 @@ def _reset_checks(components, basis, effective, omissions, terminals, connection
             pulldowns = resistors.get(frozenset((net, ground)), [])
             resolved_pulldowns = _resolve_resistors(pulldowns, components, effective)
             zero_pulldown = next((part for part, (ohms, _) in resolved_pulldowns.items() if ohms == 0), None)
+            unknown_pulldown = next((part for part, (ohms, _) in resolved_pulldowns.items() if ohms is None), None)
             pullups = _pullups(resistors, net, rails)
             fitted = [part for part in pullups if part in effective]
             caps = [cap for cap in capacitors.get(frozenset((net, ground)), []) if cap in effective]
@@ -324,7 +327,8 @@ def _reset_checks(components, basis, effective, omissions, terminals, connection
                 and not _is_reset_input_only_peer(peer, net, terminals)
             })
             missing_pullups = [part for part in pullups if part in basis] if pullups and not fitted else []
-            selected = zero_pulldown or (missing_pullups[0] if missing_pullups else (fitted[0] if fitted else None))
+            selected = (zero_pulldown or (missing_pullups[0] if missing_pullups else (fitted[0] if fitted else None))
+                        or unknown_pulldown)
             evidence = _part_evidence(
                 "pullups", "installedPullups", pullups, fitted, selected, components, basis, effective,
             )
@@ -362,7 +366,14 @@ def _reset_checks(components, basis, effective, omissions, terminals, connection
                     severity="warning", evidence=evidence, hint="替换为 4.7–100 kΩ 复位上拉电阻，保留外部复位能力。",
                 )
                 continue
-            valid_pullup = any(ohms is not None and ohms > 0 for ohms in values.values())
+            if unknown_pulldown:
+                yield _finding(
+                    "R-MCU-RESET", ref, pin, title, "unknown",
+                    f"无法核验复位对地电阻 {unknown_pulldown} 的阻值，不能排除对地短接。",
+                    severity="warning", evidence=evidence, hint=hint + RESISTANCE_HINT,
+                )
+                continue
+            valid_pullup = bool(values) and all(ohms is not None and ohms > 0 for ohms in values.values())
             cap_values = [_capacitance_pf(effective[cap]["Value"]) for cap in caps]
             valid_cap = any(pf is not None and pf > 0 for pf in cap_values)
             if valid_pullup or valid_cap or peers:

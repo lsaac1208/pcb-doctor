@@ -13,8 +13,10 @@ _OHM_EXPONENTS = {"": 0, "r": 0, "R": 0, "k": 3, "K": 3, "m": -3, "M": 6}
 _EXPLICIT_OHMS = re.compile(r"(\d+(?:\.\d+)?)\s*([kKmM]?)\s*(?:[ΩΩ]|(?i:ohms?))?")
 _RKM_OHMS = re.compile(r"(\d+)\s*([rRkKmM])\s*(\d*)")
 _LIBRARY_OHMS = re.compile(
-    r"(?<![A-Za-z0-9.])(\d+(?:\.\d+)?)\s*([kKmM]?)\s*(?:[ΩΩ]|(?i:ohms?))(?![A-Za-z0-9])"
+    r"(?<![A-Za-z0-9.])(?<!\d,)(\d+(?:\.\d+)?)\s*([kKmM]?)\s*(?:[ΩΩ]|(?i:ohms?))(?![A-Za-z0-9])"
 )
+_ALT_BEFORE_SLASH = re.compile(r"(?<![A-Za-z0-9.])(?<!\d,)(?:\d+(?:\.\d+)?[kKmM]|\d+[rRkKmM]\d*)\s*/\s*$")
+_ALT_AFTER_SLASH = re.compile(r"^\s*/\s*(?:\d+(?:\.\d+)?[kKmM]|\d+[rRkKmM]\d*)(?![A-Za-z0-9.])")
 _DESCRIPTION_FIELD = re.compile(r"阻值[^\S\r\n]*[:：]([^;；\r\n]*)")
 
 
@@ -98,13 +100,34 @@ def resolve_resistor_ohms(bom_row, props=None) -> tuple[Optional[Decimal], Optio
            for key in ("Supplier Part", "Manufacturer Part")):
         return None, None
 
-    matches = _LIBRARY_OHMS.findall(str(props.get("LCSC Part Name") or ""))
+    def _extract_unique(texts):
+        found = set()
+        for text in texts:
+            for match in _LIBRARY_OHMS.finditer(text):
+                number, prefix = match.groups()
+                parsed = parse_ohms(f"{number}{prefix}")
+                if parsed is None:
+                    return None
+                found.add(parsed)
+                before = _ALT_BEFORE_SLASH.search(text[:match.start()])
+                if before:
+                    alt = parse_ohms(before.group(0).rstrip("/ \t"))
+                    if alt is not None:
+                        found.add(alt)
+                after = _ALT_AFTER_SLASH.match(text[match.end():])
+                if after:
+                    alt = parse_ohms(after.group(0).lstrip("/ \t"))
+                    if alt is not None:
+                        found.add(alt)
+        return found
+
+    part_name = str(props.get("LCSC Part Name") or "")
+    values = _extract_unique((part_name,))
     source = "LCSC Part Name"
-    if not matches:
+    if values is not None and not values:
         source = "Description"
-        matches = [match for field in _DESCRIPTION_FIELD.findall(str(props.get(source) or ""))
-                   for match in _LIBRARY_OHMS.findall(field)]
-    values = {parse_ohms(f"{number}{prefix}") for number, prefix in matches}
-    if len(values) == 1 and None not in values:
+        fields = _DESCRIPTION_FIELD.findall(str(props.get(source) or ""))
+        values = _extract_unique(fields)
+    if values and len(values) == 1:
         return values.pop(), source
     return None, None

@@ -102,6 +102,8 @@ EVIDENCE_FIELDS = (
     ("lcscPartName", "立创器件名"),
     ("internalResetPullup", "内置复位上拉"),
     ("matchedPart", "匹配型号"),
+    ("bridgeResistor", "桥接电阻"),
+    ("resistorValueSources", "各电阻阻值来源"),
 )
 
 INTENT_LABELS = {

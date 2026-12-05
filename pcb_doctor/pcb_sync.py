@@ -14,12 +14,24 @@ from .rules import REPORT_SCHEMA
 PCB_RECORD_TYPES = {"LAYER", "COMPONENT", "ATTR", "PAD", "PAD_NET", "NET"}
 
 
+def _meta_wins(incoming_ticket, incoming_client, current_ticket, current_client, *, strict_tie=False):
+    if type(incoming_ticket) is int and type(current_ticket) is int:
+        if incoming_ticket != current_ticket:
+            return incoming_ticket > current_ticket
+        if incoming_client and current_client and incoming_client != current_client:
+            return incoming_client < current_client
+        return not strict_tie
+    return True
+
+
 def _pcb_records(path):
     records = {}
     footprint_pads = defaultdict(set)
     device_meta = {}
+    device_deleted = {}
     footprint_uuid = None
     device_uuid = None
+    doc_client = ""
     pcb_found = in_pcb = False
     pcb_uuid = None
     line_number = 0
@@ -34,7 +46,7 @@ def _pcb_records(path):
                 kind = head["type"]
                 if not isinstance(kind, str) or not kind:
                     raise ValueError("记录类型无效")
-                if (kind != "DOCHEAD" and not (in_pcb and kind in PCB_RECORD_TYPES)
+                if (kind not in ("DOCHEAD", "DELETE_DOC") and not (in_pcb and kind in PCB_RECORD_TYPES)
                         and not (footprint_uuid and kind == "PAD")
                         and not (device_uuid and kind == "META")):
                     continue
@@ -43,6 +55,7 @@ def _pcb_records(path):
                 if kind == "DOCHEAD":
                     doc_type = data["docType"]
                     in_pcb = doc_type == "PCB"
+                    doc_client = _text(data.get("client"))
                     footprint_uuid = _text(data.get("uuid")) if doc_type == "FOOTPRINT" else None
                     device_uuid = _text(data.get("uuid")) if doc_type == "DEVICE" else None
                     if in_pcb:
@@ -51,9 +64,26 @@ def _pcb_records(path):
                             raise EvidenceError(f"{path.name} 包含多个 PCB 文档，无法唯一核验。")
                         pcb_found, pcb_uuid = True, uuid
                     continue
-                record_id = head["id"]
-                if not isinstance(record_id, str) or not record_id:
+                if kind == "DELETE_DOC":
+                    target_uuid = (
+                        _text(data.get("uuid")) if isinstance(data, dict) and data.get("uuid") else device_uuid
+                    )
+                    if target_uuid:
+                        ticket = head.get("ticket") if type(head.get("ticket")) is int else None
+                        prev_del = device_deleted.get(target_uuid)
+                        if prev_del is None or _meta_wins(ticket, doc_client, prev_del[0], prev_del[1]):
+                            device_deleted[target_uuid] = (ticket, doc_client)
+                        for key, (entry_t, entry_c, _state, _val) in list(device_meta.items()):
+                            if key[0] == target_uuid and _meta_wins(ticket, doc_client, entry_t, entry_c):
+                                device_meta[key] = (ticket, doc_client, "deleted", None)
+                    continue
+                raw_id = head.get("id")
+                if raw_id is None and device_uuid and kind == "META":
+                    record_id = "META"
+                elif not isinstance(raw_id, str) or not raw_id:
                     raise ValueError("记录 ID 无效")
+                else:
+                    record_id = raw_id
                 if footprint_uuid:
                     if data is None or data == "":
                         footprint_pads[footprint_uuid].discard(record_id)
@@ -64,19 +94,29 @@ def _pcb_records(path):
                     continue
                 if device_uuid and kind == "META":
                     key = device_uuid, record_id
+                    ticket = head.get("ticket") if type(head.get("ticket")) is int else None
+                    if data is not None and data != "" and not isinstance(data, dict):
+                        raise ValueError("记录载荷必须为对象、空字符串或 null")
+                    prev_del = device_deleted.get(device_uuid)
+                    if prev_del is not None and not _meta_wins(
+                        ticket, doc_client, prev_del[0], prev_del[1], strict_tie=True
+                    ):
+                        continue
+                    prev = device_meta.get(key)
+                    if prev is not None and not _meta_wins(ticket, doc_client, prev[0], prev[1]):
+                        continue
                     if data is None or data == "":
                         device_meta.pop(key, None)
-                    elif isinstance(data, dict):
+                        device_meta[key] = (ticket, doc_client, "deleted", None)
+                    else:
                         attributes = data.get("attributes")
                         if isinstance(attributes, dict) and "Footprint" in attributes:
-                            footprint = _text(attributes.get("Footprint"))
+                            entry = (ticket, doc_client, "set", attributes.get("Footprint"))
                         else:
-                            footprint = ""
+                            entry = (ticket, doc_client, "no_fp", None)
                         # Reinsertion keeps log order when several META rows share one device.
                         device_meta.pop(key, None)
-                        device_meta[key] = footprint
-                    else:
-                        raise ValueError("记录载荷必须为对象、空字符串或 null")
+                        device_meta[key] = entry
                     continue
                 key = kind, record_id
                 if data is None or data == "":
@@ -94,8 +134,14 @@ def _pcb_records(path):
     if not pcb_found:
         raise EvidenceError(f"{path.name} 中没有 PCB 文档，工程 PCB 文件可能仍是空骨架。")
     device_footprints = {}
-    for (uuid, _record_id), footprint in device_meta.items():
-        device_footprints[uuid] = footprint
+    device_fp_meta = {}
+    for (uuid, _record_id), (ticket, client, state, raw_fp) in device_meta.items():
+        if state != "set":
+            continue
+        prev = device_fp_meta.get(uuid)
+        if prev is None or _meta_wins(ticket, client, prev[0], prev[1]):
+            device_fp_meta[uuid] = (ticket, client)
+            device_footprints[uuid] = raw_fp
     return records, footprint_pads, device_footprints
 
 
@@ -173,11 +219,17 @@ def parse_epcb2(epcb2_path: Path) -> dict:
             layer = layers.get(layer_id, {})
             direct_footprint = attrs.get("Footprint", "")
             device_uuid = attrs.get("Device", "")
-            footprint = direct_footprint or device_footprints.get(device_uuid, "")
+            if direct_footprint:
+                footprint = direct_footprint
+            elif device_uuid in device_footprints:
+                footprint = _text(device_footprints[device_uuid])
+            else:
+                footprint = ""
             pads = {number: sorted(names) for number, names in sorted(pad_nets.get(component_id, {}).items())}
             components[ref] = {
                 "id": component_id,
                 "uniqueId": _text(data.get("attrs", {}).get("Unique ID")),
+                "deviceUuid": device_uuid,
                 "footprintUuid": footprint,
                 "x": float(data.get("x", 0)),
                 "y": float(data.get("y", 0)),
@@ -206,6 +258,7 @@ def parse_epcb2(epcb2_path: Path) -> dict:
 def is_process_mark(ref, component):
     return (isinstance(component, dict) and component.get("padCount", 0) == 0
             and not component.get("pads") and not component.get("uniqueId")
+            and not (component.get("deviceUuid") and not component.get("footprintUuid"))
             and not re.fullmatch(r"TP\d+", ref, re.I))
 
 
