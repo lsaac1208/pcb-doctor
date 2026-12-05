@@ -20,7 +20,7 @@
 }(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
 
-  var VERSION = '0.6.0';
+  var VERSION = '0.6.1';
   var SCHEMA = 'pcb-doctor/easyeda-assembly/v1';
   var HOMEPAGE = 'https://github.com/lsaac1208/pcb-doctor';
   var TOPIC = '#嘉立创EDA AI生态热身赛';

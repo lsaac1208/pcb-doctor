@@ -35,7 +35,7 @@ python3 easyeda-extension/build_eext.py --out /tmp/pcb-doctor-ext.eext
 - **一键首板快速体检**：读取当前原理图 `.enet`（`eda.sch_ManufactureData.getNetlistFile('schematic', 'JLCEDA')`）和默认装配 BOM（`getBomFile('assembly', 'csv')`），在插件内检查 USB-C CC1/CC2 的独立 5.1 kΩ 下拉、有源 IC 去耦，以及 BOM 位号 / 封装 / 取值 / 立创料号是否与网表一致。弹窗给出结论和健康度。存在阻断位号时，会尝试 `eda.sch_SelectControl.doSelectPrimitives` 选中对应图元；接口不可用或调用失败时只保留弹窗结果。
 - **核对发单混包**：读取当前有效 BOM 和 `omittedRefs`（调用方或画布能提供时），再让你选择待下单 BOM 与贴片坐标。文本兼容逗号和 TAB，以及 UTF-8 和 UTF-16。离线函数 `checkOrderMixup` 把订单文件判成 `target`（与当前变体一致）、`mixed`（发单 BOM 或 CPL 残留已声明不装配的位号，或混入另一版本器件）或 `unknown`（文件没给全、格式损坏）。发现阻断位号时同样尝试高亮定位。宿主没有文件选择框，或这次没选文件时，弹窗会说明改走「导出取证快照」再使用 CLI / MCP。
 - **导出取证快照 JSON（供 CLI / MCP 复验）**：把网表、当前 BOM、`getAssemblyVariantsConfigs()` 和 EDA 版本组装成 `pcb-doctor/easyeda-assembly/v1`，经 `eda.sys_FileSystem.saveFile` 存到本地。PCB 视图下会再询问是否调用 `eda.pcb_ManufactureData.getPickAndPlaceFile('cpl', 'csv')` 保存贴片坐标。
-- **关于 PCB Doctor**：显示 v0.6.0、开源地址 `https://github.com/lsaac1208/pcb-doctor` 和话题 `#嘉立创EDA AI生态热身赛`。
+- **关于 PCB Doctor**：显示 v0.6.1、开源地址 `https://github.com/lsaac1208/pcb-doctor` 和话题 `#嘉立创EDA AI生态热身赛`。
 
 ## 和 CLI / MCP 的边界
 

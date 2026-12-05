@@ -108,7 +108,7 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(response["result"], {
             "protocolVersion": "2025-03-26",
             "capabilities": {"tools": {}},
-            "serverInfo": {"name": "pcb-doctor", "version": "0.6.0"},
+            "serverInfo": {"name": "pcb-doctor", "version": "0.6.1"},
         })
         fallback = handle_message(request("initialize", {"protocolVersion": "2099-01-01"}, 2))
         self.assertEqual(fallback["result"]["protocolVersion"], "2024-11-05")

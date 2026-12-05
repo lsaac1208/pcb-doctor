@@ -28,7 +28,7 @@ from .rules import REPORT_SCHEMA, audit
 
 PROTOCOL_VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18")
 DEFAULT_PROTOCOL = PROTOCOL_VERSIONS[0]
-SERVER_INFO = {"name": "pcb-doctor", "version": "0.6.0"}
+SERVER_INFO = {"name": "pcb-doctor", "version": "0.6.1"}
 MAX_MESSAGE_BYTES = 32 * 1024 * 1024
 
 PARSE_ERROR = -32700

@@ -3,7 +3,7 @@
   "uuid": "8b6c94d0e7f14a2b9c3d5e6f1024a5b6",
   "displayName": "PCB Doctor 投板体检门禁",
   "description": "在嘉立创 EDA 专业版内对当前原理图网表与默认装配 BOM 做 USB-C CC、有源 IC 去耦和位号料号一致性快速体检，并导出 pcb-doctor/easyeda-assembly/v1 快照供 CLI / MCP 复验。",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "publisher": "lsaac1208",
   "engines": {
     "eda": ">=2.2.0"

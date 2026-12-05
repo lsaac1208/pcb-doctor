@@ -1,8 +1,9 @@
 # PCB Doctor · 嘉立创 EDA 投板前确定性硬件验收与受控修复工作台
 
 [![CI](https://github.com/lsaac1208/pcb-doctor/actions/workflows/ci.yml/badge.svg)](https://github.com/lsaac1208/pcb-doctor/actions/workflows/ci.yml)
-[![Release v0.6.0](https://img.shields.io/badge/release-v0.6.0-16a34a)](https://github.com/lsaac1208/pcb-doctor/releases/tag/v0.6.0)
+[![Release v0.6.1](https://img.shields.io/badge/release-v0.6.1-16a34a)](https://github.com/lsaac1208/pcb-doctor/releases/tag/v0.6.1)
 [![Python 3.9+ Zero-Dep](https://img.shields.io/badge/python-3.9%2B%20stdlib--only-2563eb)](#快速上手与复现)
+[![Tests 251](https://img.shields.io/badge/tests-251%20(232%20core%20%2B%2019%20firmware)-0f766e)](#1-运行自动化测试套件)
 
 > **发单前最后一道确定性门禁**：手里这份待上传的 BOM 和贴片坐标究竟属于哪个装配变体？按它生产，设计中承诺的电路功能与固件外设映射还成立吗？
 
@@ -68,7 +69,9 @@ python3 -B -m pcb_doctor firmware-easyeda examples/badge-firmware/badge-snapshot
 
 ![嘉立创官方 4 层板原生固件×硬件跨层核验 HTML 报告](docs/images/badge-firmware-dashboard.png)
 
-> 数据提取边界与 Holtek HT16K33A 数据手册依据见 [examples/badge-firmware/README.md](examples/badge-firmware/README.md)。同时，v0.6 已校准嘉立创官方 4 层板门禁（有效立创料号仅缺 Datasheet 降为 `info` 追溯提示；PCB 底层 0 焊盘二维码丝印 `U6` 识别为 `process-mark` 工艺标记，不误拦官方好板）。
+> 数据提取边界与 Holtek HT16K33A 数据手册依据见 [examples/badge-firmware/README.md](examples/badge-firmware/README.md)。同时，v0.6.x 已针对真实嘉立创工程完成深度门禁校准：
+> - **官方 4 层板校准**：有效立创料号仅缺 `Datasheet` 降为 `info` 追溯提示；PCB 底层 0 焊盘二维码丝印 `U6` 识别为 `process-mark` 工艺标记，不误拦官方好板。
+> - **`v0.6.1` 真实工程兼容升级**：`.epcb2` 封装 UUID 支持从嵌入 `DEVICE META` 按嘉立创 V3 最终一致性（`ticket`/`client`/`DELETE_DOC`）回退解析；`R-PWR-DECOUP` 兼容真实 `.enet` 的 `Voltage Rated` 耐压键名；立创基础库 `Value=""` 电阻在料号严格一致且阻值唯一时可审计溯源 `LCSC Part Name`/`Description`（附 `阻值来源` / `立创器件名` 中文证据）；`CH340B` 内置上拉悬空 `RST#` 记为 `pass / info`（接地/`0 Ω` 下拉/DNP 仍严格拦截）。
 
 ---
 
@@ -82,10 +85,10 @@ cd pcb-doctor
 ### 1. 运行自动化测试套件
 
 ```sh
-# 纯 Python 3.9+ 标准库即可运行全部核心与嘉立创原生测试（20+ 可选编译固件测试自动跳过）
+# 纯 Python 3.9+ 标准库即可运行全部 232 项核心与嘉立创原生测试（19 项可选编译固件测试自动跳过）
 python3 -B -m unittest discover -s tests -v
 
-# 如需同时运行 Labs 区的 Zephyr ELF/DTS 编译固件测试，先安装可选依赖：
+# 如需同时运行 Labs 区的 Zephyr ELF/DTS 编译固件测试（共 251 项），先安装可选依赖：
 python3 -m pip install '.[firmware]'
 python3 -B -m unittest discover -s tests -v
 ```
@@ -119,9 +122,9 @@ python3 -B -m pcb_doctor report examples/usb-c-cc/basis.json --diff /tmp/pcb-dif
 python3 -B scripts/demo_mcp_client.py
 ```
 
-### 3. 嘉立创 EDA 专业版原生扩展包（`.eext` v0.6.0）与 AI Agent MCP
+### 3. 嘉立创 EDA 专业版原生扩展包（`.eext` v0.6.1）与 AI Agent MCP
 
-- **一键下载安装**：前往 [GitHub Release v0.6.0](https://github.com/lsaac1208/pcb-doctor/releases/tag/v0.6.0) 下载 `pcb-doctor-ext-0.6.0.eext`（或在本地运行 `python3 -B easyeda-extension/build_eext.py --out /tmp/pcb-doctor-ext-0.6.0.eext`），在嘉立创 EDA 专业版扩展管理器中导入本地扩展。兼容 `engines.eda >= 2.2.0`（含 `4.1.105+`），原理图与 PCB 顶部均提供「快速体检」「核对发单混包」「导出取证快照」菜单（详见 [easyeda-extension/README.md](easyeda-extension/README.md)）。
+- **一键下载安装**：前往 [GitHub Release v0.6.1](https://github.com/lsaac1208/pcb-doctor/releases/tag/v0.6.1) 下载 `pcb-doctor-ext-0.6.1.eext`（或在本地运行 `python3 -B easyeda-extension/build_eext.py --out /tmp/pcb-doctor-ext-0.6.1.eext`），在嘉立创 EDA 专业版扩展管理器中导入本地扩展。兼容 `engines.eda >= 2.2.0`（含 `4.1.105+`），原理图与 PCB 顶部均提供「快速体检」「核对发单混包」「导出取证快照」菜单（详见 [easyeda-extension/README.md](easyeda-extension/README.md)）。
 - **AI Agent / MCP 接入**：根目录内置 [SKILL.md](SKILL.md) 与零依赖 MCP Server（`python3 -m pcb_doctor.mcp_server` 或 `pip install .` 后直接运行 `pcb-doctor-mcp`），暴露 **11 个确定性工具**（10 个纯只读 + 1 个独占新建 HTML 报告，绝不修改源工程）：
 
 ```json
@@ -178,7 +181,7 @@ python3 -B -m pcb_doctor report /tmp/live-fix.json --out /tmp/live-closed-loop.h
 为验证同一「证据优先、绝不凭猜测放行」的门禁思路能否下探到**编译后的真实机器码**，我们在开源 **Seeed XIAO nRF52840 Sense v1.1 + Zephyr 4.2.0** 上实现了 `firmware-check`（需安装可选依赖 `pip install '.[firmware]'`）：直接从最终 `zephyr.dts`、`zephyr.elf`（符号表 + DWARF 结构体偏移）与 58,816 字节原始 `zephyr.bin` 定位仅差 2 个字节的 TWIM 引脚表与驱动 I²C 地址，再沿封装球位追到板级焊盘与发单 BOM。
 
 - 该外部样例硬件文件取自 Seeed 官方 KiCad v1.1 工程（详见 [examples/xiao-sense/README.md](examples/xiao-sense/README.md) 中对本机导入测试边界的说明）。
-- 为便于评委一键复现全部 5 组真实判例，已将对应编译产物与板级复现包 `xiao-sense-firmware-review-bundle.tar.gz` 随 [GitHub Release v0.6.0](https://github.com/lsaac1208/pcb-doctor/releases/tag/v0.6.0) 一起发布，解压后执行 `python3 examples/xiao-sense/replay.py <解压目录>` 即可重放。
+- 为便于评委一键复现全部 5 组真实判例，已将对应编译产物与板级复现包 `xiao-sense-firmware-review-bundle.tar.gz` 随 [GitHub Release v0.6.1](https://github.com/lsaac1208/pcb-doctor/releases/tag/v0.6.1) 一起发布，解压后执行 `python3 examples/xiao-sense/replay.py <解压目录>` 即可重放。
 
 ---
 
@@ -190,7 +193,7 @@ python3 -B -m pcb_doctor report /tmp/live-fix.json --out /tmp/live-closed-loop.h
 | 文档 | 内容 |
 | --- | --- |
 | [SKILL.md](SKILL.md) | AI Agent 接入与 11 工具 MCP 参数规范 |
-| [easyeda-extension/README.md](easyeda-extension/README.md) | 嘉立创原生 `.eext` v0.6.0 扩展包工程与构建说明 |
+| [easyeda-extension/README.md](easyeda-extension/README.md) | 嘉立创原生 `.eext` v0.6.1 扩展包工程与构建说明 |
 | [examples/demo-board/README.md](examples/demo-board/README.md) | 可打样 2 层双变体演示小板（Gerber / BOM / UTF-16LE CPL） |
 | [examples/badge-firmware/README.md](examples/badge-firmware/README.md) | 嘉立创官方 4 层开源板原生固件×硬件跨层核验复现 |
 | [examples/xiao-sense/README.md](examples/xiao-sense/README.md) | Labs：Zephyr 4.2 ELF/BIN/DWARF × XIAO Sense 五判例复现 |

@@ -339,7 +339,7 @@ PCB Doctor MCP 演示
 demo exit=0
 ```
 
-`--json` 与 `--framing content-length` 一起跑时，stdout 是 JSON，`ok` 为 `true`，`framing` 为 `content-length`，`toolCount` 为 `11`。三条 headline 与上面三道门禁相同：R2 阻断、`J1.B5` 从原理图 `GND` 漂到 PCB `CC2`、贴片坐标 DNP 泄漏 R2。健康度依次是 `75`、`75`、`50`。`initialize` 横幅返回 `pcb-doctor 0.6.0`。
+`--json` 与 `--framing content-length` 一起跑时，stdout 是 JSON，`ok` 为 `true`，`framing` 为 `content-length`，`toolCount` 为 `11`。三条 headline 与上面三道门禁相同：R2 阻断、`J1.B5` 从原理图 `GND` 漂到 PCB `CC2`、贴片坐标 DNP 泄漏 R2。健康度依次是 `75`、`75`、`50`。`initialize` 横幅返回 `pcb-doctor 0.6.1`。
 
 pcb-sync 用的是建模快照 `drifted.json`，pack-check 用的是夹具 `usbc-dnp-leaked.csv`。口播不要把它们说成工厂文件。
 
