@@ -17,7 +17,9 @@ PCB_RECORD_TYPES = {"LAYER", "COMPONENT", "ATTR", "PAD", "PAD_NET", "NET"}
 def _pcb_records(path):
     records = {}
     footprint_pads = defaultdict(set)
+    device_meta = {}
     footprint_uuid = None
+    device_uuid = None
     pcb_found = in_pcb = False
     pcb_uuid = None
     line_number = 0
@@ -33,13 +35,16 @@ def _pcb_records(path):
                 if not isinstance(kind, str) or not kind:
                     raise ValueError("记录类型无效")
                 if (kind != "DOCHEAD" and not (in_pcb and kind in PCB_RECORD_TYPES)
-                        and not (footprint_uuid and kind == "PAD")):
+                        and not (footprint_uuid and kind == "PAD")
+                        and not (device_uuid and kind == "META")):
                     continue
                 inner = inner.removesuffix("|").strip()
                 data = json.loads(inner) if inner else None
                 if kind == "DOCHEAD":
-                    in_pcb = data["docType"] == "PCB"
-                    footprint_uuid = _text(data.get("uuid")) if data["docType"] == "FOOTPRINT" else None
+                    doc_type = data["docType"]
+                    in_pcb = doc_type == "PCB"
+                    footprint_uuid = _text(data.get("uuid")) if doc_type == "FOOTPRINT" else None
+                    device_uuid = _text(data.get("uuid")) if doc_type == "DEVICE" else None
                     if in_pcb:
                         uuid = data.get("uuid")
                         if pcb_found and (not uuid or pcb_uuid != uuid):
@@ -57,6 +62,22 @@ def _pcb_records(path):
                     else:
                         raise ValueError("焊盘载荷必须为对象、空字符串或 null")
                     continue
+                if device_uuid and kind == "META":
+                    key = device_uuid, record_id
+                    if data is None or data == "":
+                        device_meta.pop(key, None)
+                    elif isinstance(data, dict):
+                        attributes = data.get("attributes")
+                        if isinstance(attributes, dict) and "Footprint" in attributes:
+                            footprint = _text(attributes.get("Footprint"))
+                        else:
+                            footprint = ""
+                        # Reinsertion keeps log order when several META rows share one device.
+                        device_meta.pop(key, None)
+                        device_meta[key] = footprint
+                    else:
+                        raise ValueError("记录载荷必须为对象、空字符串或 null")
+                    continue
                 key = kind, record_id
                 if data is None or data == "":
                     records.pop(key, None)
@@ -72,7 +93,10 @@ def _pcb_records(path):
         raise EvidenceError(f"{path.name} 第 {line_number} 行 PCB 日志格式无效：{error}") from error
     if not pcb_found:
         raise EvidenceError(f"{path.name} 中没有 PCB 文档，工程 PCB 文件可能仍是空骨架。")
-    return records, footprint_pads
+    device_footprints = {}
+    for (uuid, _record_id), footprint in device_meta.items():
+        device_footprints[uuid] = footprint
+    return records, footprint_pads, device_footprints
 
 
 def _text(value):
@@ -93,7 +117,7 @@ def _composite_id(kind, record_id, size):
 def parse_epcb2(epcb2_path: Path) -> dict:
     """Replay live PCB records and index placed components by designator."""
     path = Path(epcb2_path)
-    records, footprint_pads = _pcb_records(path)
+    records, footprint_pads, device_footprints = _pcb_records(path)
     layers, placements = {}, {}
     attributes = defaultdict(dict)
     pad_nets = defaultdict(lambda: defaultdict(set))
@@ -111,7 +135,7 @@ def parse_epcb2(epcb2_path: Path) -> dict:
                 placements[record_id] = data
             elif kind == "ATTR":
                 key = data.get("key")
-                if key in ("Designator", "Footprint"):
+                if key in ("Designator", "Footprint", "Device"):
                     attributes[data["parentId"]][key] = _text(data.get("value"))
             elif kind == "PAD":
                 component_id = _text(data.get("parentId") or data.get("componentId"))
@@ -147,7 +171,9 @@ def parse_epcb2(epcb2_path: Path) -> dict:
         try:
             layer_id = data.get("layerId")
             layer = layers.get(layer_id, {})
-            footprint = attrs.get("Footprint", "")
+            direct_footprint = attrs.get("Footprint", "")
+            device_uuid = attrs.get("Device", "")
+            footprint = direct_footprint or device_footprints.get(device_uuid, "")
             pads = {number: sorted(names) for number, names in sorted(pad_nets.get(component_id, {}).items())}
             components[ref] = {
                 "id": component_id,

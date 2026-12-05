@@ -13,6 +13,8 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "examples" / "pcb-sync"
 PROJECT_NAME = "PCB Sync Fixture.eprj3"
 CONNECTOR = "c6f8775d195ebce7"
+J1_DEVICE = "21e0ffdec952f046"
+J1_FOOTPRINT = "a51e1d06e8ae25e1"
 R1 = "653e6d5cb3f94b57"
 R2 = "4791d219a2bd6008"
 
@@ -51,6 +53,13 @@ class PCBSyncTests(unittest.TestCase):
     def append(self, *lines):
         with self.board.open("a", encoding="utf-8") as stream:
             stream.write("\n" + "\n".join(lines))
+
+    def attr_id(self, component_id, key):
+        needle = f'"key":"{key}"'
+        for line in self.board.read_text(encoding="utf-8-sig").splitlines():
+            if needle in line and component_id in line:
+                return json.loads(line.split("||", 1)[0])["id"]
+        self.fail(f"missing {key} attribute for {component_id}")
 
     def check(self):
         return check_pcb_sync(self.evidence, self.project)
@@ -291,17 +300,143 @@ class PCBSyncTests(unittest.TestCase):
 
         self.evidence = load(FIXTURE / "synced.json")
         self.append(log_line("COMPONENT", "tp1-id", "null"))
-        # Tombstone J1's Footprint ATTR in PCB1.epcb2
-        fp_attr_id = None
-        for line in self.board.read_text(encoding="utf-8-sig").splitlines():
-            if '"key":"Footprint"' in line and CONNECTOR in line:
-                fp_attr_id = json.loads(line.split("||", 1)[0])["id"]
-                break
-        self.assertIsNotNone(fp_attr_id)
+        # Tombstone only J1's Footprint ATTR. The embedded DEVICE META still
+        # carries the same footprint UUID, so sync must keep passing.
+        fp_attr_id = self.attr_id(CONNECTOR, "Footprint")
+        device_attr_id = self.attr_id(CONNECTOR, "Device")
         self.append(log_line("ATTR", fp_attr_id, "null"))
+        fallback = parse_epcb2(self.board)["components"]["J1"]
+        self.assertEqual(fallback["footprintUuid"], J1_FOOTPRINT)
+        self.assertEqual(fallback["padCount"], 16)
+        passed = self.check()
+        self.assertEqual((passed["status"], passed["exitCode"]), ("pass", 0))
+
+        # Dropping the Device ATTR as well removes every footprint UUID.
+        self.append(log_line("ATTR", device_attr_id, "null"))
+        self.assertEqual(parse_epcb2(self.board)["components"]["J1"]["footprintUuid"], "")
         fp_report = self.check()
         self.assertEqual((fp_report["status"], fp_report["exitCode"]), ("fail", 1))
-        self.assertTrue(any(c["id"] == "PCB-SYNC-FOOTPRINT-J1" for c in fp_report["checks"]))
+        self.assertEqual([item["id"] for item in fp_report["checks"]], ["PCB-SYNC-FOOTPRINT-J1"])
+
+    def test_device_meta_footprint_counts_library_pads_and_ignores_unsafe_docs(self):
+        fp_lib = "fp-lib-uuid"
+        fp_other = "fp-other-uuid"
+        dev_main = "dev-main"
+        dev_other = "dev-other"
+        dev_blank = "dev-blank"
+        dev_cleared = "dev-cleared"
+        dev_overwritten = "dev-overwritten"
+        self.board.write_text("\n".join((
+            record("DOCHEAD", "FP-LIB", {"docType": "FOOTPRINT", "uuid": fp_lib}),
+            record("PAD", "lib-1", {"num": "1"}),
+            record("PAD", "lib-2", {"num": "2"}),
+            record("PAD", "lib-gone", {"num": "3"}),
+            log_line("PAD", "lib-gone", "null"),
+            record("DOCHEAD", "FP-OTHER", {"docType": "FOOTPRINT", "uuid": fp_other}),
+            record("PAD", "other-1", {"num": "1"}),
+            record("DOCHEAD", "DEV-NOUUID", {"docType": "DEVICE"}),
+            record("META", "META", {"attributes": {"Footprint": fp_other}}),
+            record("DOCHEAD", "DEV-EMPTY", {"docType": "DEVICE", "uuid": ""}),
+            record("META", "META", {"attributes": {"Footprint": fp_lib}}),
+            record("DOCHEAD", "DEV-NULL", {"docType": "DEVICE", "uuid": None}),
+            record("META", "META", {"title": "null-uuid", "attributes": {"Footprint": fp_lib}}),
+            record("DOCHEAD", "DEV-BLANK", {"docType": "DEVICE", "uuid": dev_blank}),
+            record("META", "META", {"title": "no-attributes"}),
+            record("META", "META-LIST", {"attributes": ["not-a-dict"]}),
+            record("DOCHEAD", "DEV-MAIN", {"docType": "DEVICE", "uuid": dev_main}),
+            record("META", "OLD", {"attributes": {"Footprint": fp_other}}),
+            record("META", "META", {"attributes": {"Footprint": fp_lib, "Supplier": "LCSC"}}),
+            record("DOCHEAD", "DEV-OTHER", {"docType": "DEVICE", "uuid": dev_other}),
+            record("META", "META", {"attributes": {"Footprint": fp_other}}),
+            record("DOCHEAD", "DEV-CLEARED", {"docType": "DEVICE", "uuid": dev_cleared}),
+            record("META", "META", {"attributes": {"Footprint": fp_lib}}),
+            log_line("META", "META", '""'),
+            record("DOCHEAD", "DEV-OVER", {"docType": "DEVICE", "uuid": dev_overwritten}),
+            record("META", "META", {"attributes": {"Footprint": fp_lib}}),
+            record("META", "LATER", {"title": "no-footprint", "attributes": {"Supplier": "LCSC"}}),
+            record("DOCHEAD", "PCB", {"docType": "PCB", "uuid": "pcb-1"}),
+            record("COMPONENT", "u1", {"x": 10, "y": 20, "angle": 90}),
+            record("ATTR", "u1-ref", {"parentId": "u1", "key": "Designator", "value": "U1"}),
+            record("ATTR", "u1-dev", {"parentId": "u1", "key": "Device", "value": dev_main}),
+            record("PAD", "u1-pad", {"parentId": "u1"}),
+            record("COMPONENT", "u2", {}),
+            record("ATTR", "u2-ref", {"parentId": "u2", "key": "Designator", "value": "U2"}),
+            record("ATTR", "u2-dev", {"parentId": "u2", "key": "Device", "value": dev_main}),
+            record("ATTR", "u2-fp", {"parentId": "u2", "key": "Footprint", "value": fp_other}),
+            record("COMPONENT", "dn", {"attrs": {"DeviceName": json.dumps({"name": "X", "uuid": dev_main})}}),
+            record("ATTR", "dn-ref", {"parentId": "dn", "key": "Designator", "value": "DN1"}),
+            record("COMPONENT", "u3", {}),
+            record("ATTR", "u3-ref", {"parentId": "u3", "key": "Designator", "value": "U3"}),
+            record("ATTR", "u3-dev", {"parentId": "u3", "key": "Device", "value": dev_blank}),
+            record("COMPONENT", "u4", {}),
+            record("ATTR", "u4-ref", {"parentId": "u4", "key": "Designator", "value": "U4"}),
+            record("ATTR", "u4-dev", {"parentId": "u4", "key": "Device", "value": dev_cleared}),
+            record("COMPONENT", "u5", {}),
+            record("ATTR", "u5-ref", {"parentId": "u5", "key": "Designator", "value": "U5"}),
+            record("ATTR", "u5-dev", {"parentId": "u5", "key": "Device", "value": dev_other}),
+            record("COMPONENT", "u6", {}),
+            record("ATTR", "u6-ref", {"parentId": "u6", "key": "Designator", "value": "U6"}),
+            record("ATTR", "u6-dev", {"parentId": "u6", "key": "Device", "value": dev_overwritten}),
+        )), encoding="utf-8")
+        components = parse_epcb2(self.board)["components"]
+        self.assertEqual(components["U1"]["footprintUuid"], fp_lib)
+        self.assertEqual(components["U1"]["padCount"], 3)
+        self.assertEqual((components["U2"]["footprintUuid"], components["U2"]["padCount"]), (fp_other, 1))
+        self.assertEqual(components["U5"]["footprintUuid"], fp_other)
+        self.assertEqual(components["U5"]["padCount"], 1)
+        self.assertEqual(components["DN1"]["footprintUuid"], "")
+        self.assertEqual(components["DN1"]["padCount"], 0)
+        for ref in ("U3", "U4", "U6"):
+            self.assertEqual(components[ref]["footprintUuid"], "")
+            self.assertEqual(components[ref]["padCount"], 0)
+
+    def test_device_meta_payload_must_be_object_or_tombstone(self):
+        self.board.write_text("\n".join((
+            record("DOCHEAD", "DEV", {"docType": "DEVICE", "uuid": "dev-1"}),
+            log_line("META", "META", "[]"),
+            record("DOCHEAD", "PCB", {"docType": "PCB", "uuid": "pcb-1"}),
+        )), encoding="utf-8")
+        with self.assertRaisesRegex(EvidenceError, "记录载荷必须为对象"):
+            parse_epcb2(self.board)
+
+    def test_explicit_footprint_and_device_meta_drift_still_fail(self):
+        fp_attr_id = self.attr_id(CONNECTOR, "Footprint")
+        self.append(record("ATTR", fp_attr_id, {
+            "parentId": CONNECTOR, "key": "Footprint", "value": "ffffffff00000000",
+        }))
+        overridden = parse_epcb2(self.board)["components"]["J1"]
+        self.assertEqual(overridden["footprintUuid"], "ffffffff00000000")
+        report = self.check()
+        self.assertEqual((report["status"], report["exitCode"]), ("fail", 1))
+        issue = next(item for item in report["checks"] if item["id"] == "PCB-SYNC-FOOTPRINT-J1")
+        self.assertEqual(issue["evidence"], {
+            "schematicFootprint": J1_FOOTPRINT, "pcbFootprint": "ffffffff00000000",
+        })
+
+        # A later DEVICE document replays over the embedded META. An explicit
+        # Footprint ATTR is already gone, so the drifted META UUID is what fails.
+        self.append(
+            log_line("ATTR", fp_attr_id, "null"),
+            record("DOCHEAD", "J1-DEV", {"docType": "DEVICE", "uuid": J1_DEVICE}),
+            record("META", "META", {"attributes": {"Footprint": "eeeeeeee11111111"}}),
+        )
+        meta_drift = parse_epcb2(self.board)["components"]["J1"]
+        self.assertEqual(meta_drift["footprintUuid"], "eeeeeeee11111111")
+        report = self.check()
+        self.assertEqual((report["status"], report["exitCode"]), ("fail", 1))
+        issue = next(item for item in report["checks"] if item["id"] == "PCB-SYNC-FOOTPRINT-J1")
+        self.assertEqual(issue["evidence"]["pcbFootprint"], "eeeeeeee11111111")
+
+        self.append(
+            record("DOCHEAD", "J1-DEV", {"docType": "DEVICE", "uuid": J1_DEVICE}),
+            log_line("META", "META", "null"),
+        )
+        cleared = parse_epcb2(self.board)["components"]["J1"]
+        self.assertEqual(cleared["footprintUuid"], "")
+        report = self.check()
+        self.assertEqual((report["status"], report["exitCode"]), ("fail", 1))
+        self.assertEqual([item["id"] for item in report["checks"]], ["PCB-SYNC-FOOTPRINT-J1"])
+        self.assertEqual(report["checks"][0]["evidence"]["pcbFootprint"], "")
 
 
 if __name__ == "__main__":

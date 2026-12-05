@@ -98,6 +98,10 @@ EVIDENCE_FIELDS = (
     ("equivalentOhms", "等效电阻"),
     ("completeness", "完整性"),
     ("missingStages", "缺失阶段"),
+    ("valueSource", "阻值来源"),
+    ("lcscPartName", "立创器件名"),
+    ("internalResetPullup", "内置复位上拉"),
+    ("matchedPart", "匹配型号"),
 )
 
 INTENT_LABELS = {

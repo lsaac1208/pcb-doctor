@@ -650,6 +650,35 @@ class ReportHtmlTests(unittest.TestCase):
             self.assertEqual(bad_report.returncode, 2)
             self.assertFalse((root / "should-not-write.html").exists())
 
+    def test_cross_layer_evidence_fields_render_chinese_labels(self):
+        page = render_html_report({
+            "status": "fail",
+            "healthScore": 40,
+            "checks": [{
+                "id": "fw-evidence",
+                "ruleId": "R-FW",
+                "title": "固件证据字段",
+                "severity": "warning",
+                "status": "fail",
+                "evidence": {
+                    "valueSource": PAYLOAD,
+                    "lcscPartName": "AMS1117-<3.3>",
+                    "internalResetPullup": "10k & 5%",
+                    "matchedPart": PAYLOAD,
+                },
+            }],
+        })
+        self.assert_balanced(page)
+        self.assert_offline(page)
+        for label in ("阻值来源", "立创器件名", "内置复位上拉", "匹配型号"):
+            self.assertIn(f'<th scope="row">{label}</th>', page)
+        for key in ("valueSource", "lcscPartName", "internalResetPullup", "matchedPart"):
+            self.assertNotIn(f'<th scope="row">{key}</th>', page)
+        self.assertNotIn(PAYLOAD, page)
+        self.assertGreaterEqual(page.count("&lt;script&gt;alert(1)&lt;/script&gt;"), 2)
+        self.assertIn("AMS1117-&lt;3.3&gt;", page)
+        self.assertIn("10k &amp; 5%", page)
+
 
 if __name__ == "__main__":
     unittest.main()
