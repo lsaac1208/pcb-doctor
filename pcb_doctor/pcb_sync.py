@@ -213,7 +213,11 @@ def parse_epcb2(epcb2_path: Path) -> dict:
     for (kind, record_id), data in records.items():
         try:
             if kind == "LAYER":
-                layer_id = data["layerId"]
+                # Some public logs keep the layer number only in the ["LAYER", n] record id.
+                if "layerId" in data:
+                    layer_id = data["layerId"]
+                else:
+                    _, layer_id = _composite_id("LAYER", record_id, 2)
                 if type(layer_id) is not int:
                     raise ValueError("layerId 必须为整数")
                 layers[layer_id] = {"type": _text(data.get("layerType")), "name": _text(data.get("layerName"))}
@@ -231,7 +235,14 @@ def parse_epcb2(epcb2_path: Path) -> dict:
                 if key in ("Designator", "Footprint", "Device"):
                     attributes[data["parentId"]][key] = _text(data.get("value"))
             elif kind == "PAD_NET":
-                _, component_id, number, element = _composite_id(kind, record_id, 4)
+                # Four-part ids name a footprint pad. Three-part ids are logical pin nets
+                # with no pad element, which public boards mix into the same log.
+                parts = json.loads(record_id, object_pairs_hook=unique_object)
+                if (not isinstance(parts, list) or not parts or parts[0] != kind
+                        or len(parts) not in (3, 4)):
+                    raise ValueError("复合记录 ID 无效")
+                _, component_id, number = parts[:3]
+                element = parts[3] if len(parts) == 4 else None
                 if not isinstance(component_id, str) or not component_id or type(number) not in (str, int):
                     raise ValueError("焊盘所属器件或编号无效")
                 net = _text(data["padNet"])
@@ -240,7 +251,8 @@ def parse_epcb2(epcb2_path: Path) -> dict:
                 if net.strip():
                     pad.add(net)
                     nets.add(net)
-                pad_links[component_id].append((str(number), element))
+                if element is not None:
+                    pad_links[component_id].append((str(number), element))
                 pad_count += 1
             elif kind == "NET":
                 _, name = _composite_id(kind, record_id, 2)
@@ -277,6 +289,24 @@ def parse_epcb2(epcb2_path: Path) -> dict:
             if component_id in local_pads:
                 definitions = {**(definitions or {}), **local_pads[component_id]}
             links = pad_links[component_id]
+            if definitions is not None:
+                # A self-id PAD_NET such as [PAD_NET, ref, "e58", "e58"] points at a pad
+                # element that is not in this footprint. It must not prove a connection,
+                # and it must not reject the rest of an otherwise valid board.
+                kept = []
+                dropped = []
+                for number, element in links:
+                    if isinstance(element, str) and number == element and element not in definitions:
+                        dropped.append(number)
+                        continue
+                    kept.append((number, element))
+                if dropped:
+                    links = kept
+                    for number in set(dropped):
+                        if any(item[0] == number for item in kept):
+                            continue
+                        pads.pop(number, None)
+                        pad_instances[component_id].pop(number, None)
             centers = _pad_centers(definitions, links, data, layer.get("type"))
             components[ref] = {
                 "id": component_id,
