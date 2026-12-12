@@ -62,7 +62,7 @@ pcb-doctor firmware-check stock/zephyr --pcb "$pcb" --schematic "$sheet" \
 
 ## 一条命令重放五个判例
 
-仓库不包含编译生成的二进制大文件，请先从 [GitHub Release v0.6.2](https://github.com/lsaac1208/pcb-doctor/releases/tag/v0.6.2)（仓库 `lsaac1208/pcb-doctor`）下载附件 `xiao-sense-firmware-review-bundle.tar.gz` 并解压到 `/tmp/xiao-bundle`（详细校验和与 5 组输出见 [公开复现汇总](../../docs/evidence/xiao-sense-replay-summary.md)），再在仓库根目录运行：
+仓库不包含编译生成的二进制大文件，请先从 [GitHub Release v0.7.0](https://github.com/lsaac1208/pcb-doctor/releases/tag/v0.7.0)（仓库 `lsaac1208/pcb-doctor`）下载附件 `xiao-sense-firmware-review-bundle.tar.gz` 并解压到 `/tmp/xiao-bundle`（详细校验和与 5 组输出见 [公开复现汇总](../../docs/evidence/xiao-sense-replay-summary.md)），再在仓库根目录运行：
 
 ```sh
 python3 examples/xiao-sense/replay.py /tmp/xiao-bundle/firmware-review

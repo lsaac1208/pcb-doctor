@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 from pcb_doctor import EvidenceError
-from pcb_doctor.pcb_sync import check_pcb_sync, inspect_project_pcb, parse_epcb2
+from pcb_doctor.pcb_sync import SCHEMA, check_pcb_sync, inspect_project_pcb, parse_epcb2
 from pcb_doctor.report_html import render_html_report
 
 
@@ -632,6 +632,113 @@ class PCBSyncTests(unittest.TestCase):
             encoding="utf-8",
         )
         self.assertEqual(parse_epcb2(self.board)["components"]["R1"]["padCount"], 0)
+
+    def test_three_part_and_null_element_pad_net_cannot_bypass_pcb_sync(self):
+        pad = {"num": 1, "centerX": 10, "centerY": 5, "layerId": 1, "hole": None}
+        pcb_uuid = next(iter(json.loads(self.project.read_text(encoding="utf-8"))["profile"]["pcbs"].values()))["uuid"]
+        self.board.write_text("\n".join((
+            record("DOCHEAD", "FP", {"docType": "FOOTPRINT", "uuid": "FP"}),
+            record("PAD", "e1", pad),
+            record("DOCHEAD", "PCB", {"docType": "PCB", "uuid": pcb_uuid}),
+            record("LAYER", "top", {"layerId": 1, "layerType": "TOP"}),
+            record("COMPONENT", "c", {"layerId": 1, "x": 100, "y": 50, "angle": 0, "attrs": {"Unique ID": "UID1"}}),
+            record("ATTR", "d", {"parentId": "c", "key": "Designator", "value": "J1"}),
+            record("ATTR", "f", {"parentId": "c", "key": "Footprint", "value": "FP"}),
+            record("ATTR", "dev", {"parentId": "c", "key": "Device", "value": "DEV1"}),
+            record("PAD_NET", pad_record_id("c", "1", "e1"), {"padNet": "GND"}),
+            record("PAD_NET", '["PAD_NET","c","2"]', {"padNet": "VBUS"}),
+        )), encoding="utf-8")
+        evidence = {
+            "schema": SCHEMA,
+            "omittedRefs": [],
+            "netlist": {
+                "version": "2.0.0",
+                "components": {
+                    "c1": {
+                        "props": {
+                            "Designator": "J1",
+                            "Footprint": "FP",
+                            "Device": "DEV1",
+                            "Unique ID": "UID1",
+                            "Convert to PCB": "yes",
+                        },
+                        "pinInfoMap": {
+                            "1": {"number": "1", "net": "GND"},
+                            "2": {"number": "2", "net": "VBUS"},
+                        },
+                    }
+                },
+            },
+        }
+        report = check_pcb_sync(evidence, self.project)
+        self.assertEqual((report["status"], report["exitCode"]), ("fail", 1))
+        self.assertEqual([c["target"]["pin"] for c in report["checks"] if c["status"] == "fail"], ["J1.2"])
+
+        for bad_id in ('["PAD_NET","c","2",null]', '["PAD_NET","c","2",123]', '["PAD_NET","c","2",""]', '["PAD_NET","c","","e1"]'):
+            self.board.write_text("\n".join((
+                record("DOCHEAD", "FP", {"docType": "FOOTPRINT", "uuid": "FP"}),
+                record("PAD", "e1", pad),
+                record("DOCHEAD", "PCB", {"docType": "PCB", "uuid": "PCB"}),
+                record("COMPONENT", "c", {"layerId": 1, "x": 100, "y": 50, "angle": 0}),
+                record("ATTR", "d", {"parentId": "c", "key": "Designator", "value": "J1"}),
+                record("ATTR", "f", {"parentId": "c", "key": "Footprint", "value": "FP"}),
+                record("PAD_NET", bad_id, {"padNet": "VBUS"}),
+            )), encoding="utf-8")
+            with self.assertRaisesRegex(EvidenceError, "PAD_NET"):
+                parse_epcb2(self.board)
+
+        # Unnumbered four-part mechanical pad (num="") paired with matching PAD element still parses.
+        self.board.write_text("\n".join((
+            record("DOCHEAD", "FP", {"docType": "FOOTPRINT", "uuid": "FP"}),
+            record("PAD", "e1", pad),
+            record("PAD", "e_mech", {"num": "", "centerX": 20, "centerY": 5, "layerId": 1, "hole": None}),
+            record("DOCHEAD", "PCB", {"docType": "PCB", "uuid": pcb_uuid}),
+            record("LAYER", "top", {"layerId": 1, "layerType": "TOP"}),
+            record("COMPONENT", "c", {"layerId": 1, "x": 100, "y": 50, "angle": 0}),
+            record("ATTR", "d", {"parentId": "c", "key": "Designator", "value": "J1"}),
+            record("ATTR", "f", {"parentId": "c", "key": "Footprint", "value": "FP"}),
+            record("PAD_NET", pad_record_id("c", "1", "e1"), {"padNet": "GND"}),
+            record("PAD_NET", pad_record_id("c", "", "e_mech"), {"padNet": ""}),
+        )), encoding="utf-8")
+        mech_parsed = parse_epcb2(self.board)
+        self.assertEqual(mech_parsed["components"]["J1"]["padCount"], 2)
+
+        # Without PAD definitions, three-part PAD_NET rows stay logical-only and sync refuses pass.
+        self.board.write_text("\n".join((
+            record("DOCHEAD", "PCB", {"docType": "PCB", "uuid": pcb_uuid}),
+            record("LAYER", "top", {"layerId": 1, "layerType": "TOP"}),
+            record("COMPONENT", "c", {"layerId": 1, "x": 100, "y": 50, "angle": 0, "attrs": {"Unique ID": "UID1"}}),
+            record("ATTR", "d", {"parentId": "c", "key": "Designator", "value": "J1"}),
+            record("ATTR", "dev", {"parentId": "c", "key": "Device", "value": "DEV1"}),
+            record("PAD_NET", '["PAD_NET","c","1"]', {"padNet": "GND"}),
+        )), encoding="utf-8")
+        no_defs_parsed = parse_epcb2(self.board)
+        self.assertEqual(no_defs_parsed["components"]["J1"]["pads"], {})
+        self.assertEqual(no_defs_parsed["components"]["J1"]["logicalPads"], {"1": ["GND"]})
+        no_defs_ev = {
+            "schema": SCHEMA,
+            "omittedRefs": [],
+            "netlist": {
+                "version": "2.0.0",
+                "components": {
+                    "c1": {
+                        "props": {"Designator": "J1", "Device": "DEV1", "Unique ID": "UID1", "Convert to PCB": "yes"},
+                        "pinInfoMap": {"1": {"number": "1", "net": "GND"}},
+                    }
+                },
+            },
+        }
+        no_defs_report = check_pcb_sync(no_defs_ev, self.project)
+        self.assertEqual((no_defs_report["status"], no_defs_report["exitCode"]), ("unknown", 2))
+
+        self.board.write_text("\n".join((
+            record("DOCHEAD", "PCB", {"docType": "PCB", "uuid": pcb_uuid}),
+            record("COMPONENT", "c", {"layerId": 1, "x": 100, "y": 50, "angle": 0}),
+            record("ATTR", "d", {"parentId": "c", "key": "Designator", "value": "J1"}),
+            record("PAD_NET", '["PAD_NET","c","1","   "]', {"padNet": "GND"}),
+        )), encoding="utf-8")
+        with self.assertRaisesRegex(EvidenceError, "PAD_NET"):
+            parse_epcb2(self.board)
 
 
 if __name__ == "__main__":

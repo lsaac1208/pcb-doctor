@@ -206,13 +206,15 @@ class PublicEpcb2RegressionTests(unittest.TestCase):
         pads = parsed["components"]["U5"]["pads"]
         self.assertEqual(pads, {"1": ["VCC"]})
         self.assertNotIn("e58", pads)
+        self.assertNotIn("GHOST", parsed["nets"])
+        self.assertEqual(parsed["padNetCount"], 1)
         path.write_text(path.read_text(encoding="utf-8") + record(
             "PAD_NET", pad_record_id("c", "2", "missing"), {"padNet": "NET"},
         ) + "\n", encoding="utf-8")
         with self.assertRaisesRegex(EvidenceError, "PAD_NET"):
             parse_epcb2(path)
 
-    def test_three_part_pad_net_is_a_logical_pin_without_a_pad_element(self):
+    def test_three_part_pad_net_is_isolated_from_physical_footprint_pads(self):
         path = self._write("board.epcb2", [
             record("DOCHEAD", "PCB", {"docType": "PCB", "uuid": "board"}),
             record("LAYER", "top", {"layerId": 1, "layerType": "TOP"}),
@@ -220,11 +222,17 @@ class PublicEpcb2RegressionTests(unittest.TestCase):
             record("ATTR", "d", {"parentId": "c", "key": "Designator", "value": "U9"}),
             record("PAD", "e1", {"parentId": "c", "num": "1", "centerX": 0, "centerY": 0}),
             record("PAD_NET", pad_record_id("c", "1", "e1"), {"padNet": "VCC"}),
+            record("PAD_NET", '["PAD_NET","c","1"]', {"padNet": "VCC"}),
             record("PAD_NET", '["PAD_NET","c","2"]', {"padNet": "SDA"}),
         ])
         parsed = parse_epcb2(path)
-        self.assertEqual(parsed["components"]["U9"]["pads"], {"1": ["VCC"], "2": ["SDA"]})
-        self.assertEqual(parsed["padNetCount"], 2)
+        comp = parsed["components"]["U9"]
+        self.assertEqual(comp["pads"], {"1": ["VCC"]})
+        self.assertEqual(comp["logicalPads"], {"1": ["VCC"], "2": ["SDA"]})
+        self.assertEqual(comp["padInstances"], {"1": 1})
+        self.assertEqual(len(comp["padCenters"]["1"]), 1)
+        self.assertEqual(parsed["nets"], ["VCC"])
+        self.assertEqual(parsed["padNetCount"], 3)
 
 
 class AuditHarnessTests(unittest.TestCase):
@@ -286,6 +294,177 @@ class AuditHarnessTests(unittest.TestCase):
         self.assertIn("componentCount", completed.stdout)
         self.assertIn("PCB Sync Fixture.eprj3", completed.stdout)
         self.assertEqual(completed.stderr, "")
+
+
+class Round2ChipAndRuleHardeningTests(unittest.TestCase):
+    def test_free_text_and_trusted_part_cannot_mask_zero_ohm_or_spoof_ch340b(self):
+        self.assertIsNone(protection_kind("R1", {"Value": "0R", "Description": "near PTC", "Comment": "BLM18"}))
+        self.assertIsNone(protection_kind(
+            "R1", {"Value": "0R", "Manufacturer Part": "RC0603JR-070RL", "Name": "PTC resettable fuse"},
+        ))
+        short_led = run_checks(
+            passive("LED1", "LED_A", "GND", "RED"),
+            passive("R1", "3V3", "LED_A", "0R", **{"Description": "PTC fuse placeholder", "Comment": "BLM18"}),
+        )
+        self.assertEqual([item["status"] for item in short_led], ["fail"])
+
+        stm_spoof = wide("U1", [("NRST", "")], **{"Manufacturer Part": "STM32F103C8T6", "Value": "CH340B"})
+        spoofed_reset, = run_checks(stm_spoof)
+        self.assertEqual((spoofed_reset["status"], spoofed_reset["evidence"]["matchedPartFamily"]), ("fail", "STM32F103"))
+
+    def test_compound_reset_pin_and_series_bead_or_fuse_are_flagged(self):
+        compound, = run_checks(wide("U1", [("P0.18/nRESET", "")], **{"Manufacturer Part": "NRF52840"}))
+        self.assertEqual((compound["ruleId"], compound["status"]), ("R-MCU-RESET", "fail"))
+
+        led_with_bead, = run_checks(
+            passive("LED1", "LED_A", "GND", "RED"),
+            passive("FB1", "3V3", "LED_A", "600R@100MHz", **{"Manufacturer Part": "BLM18PG600SN1D"}),
+        )
+        self.assertEqual((led_with_bead["ruleId"], led_with_bead["status"]), ("R-LED-LIMIT", "fail"))
+        self.assertIn("FB1", led_with_bead["evidence"]["seriesProtection"])
+
+        i2c_with_fuse, = run_checks(
+            i2c_chip(),
+            passive("F1", "BUS_DATA", "3V3", "0R", **{"Manufacturer Part": "MF-MSMF050-2"}),
+        )
+        self.assertEqual((i2c_with_fuse["ruleId"], i2c_with_fuse["status"]), ("R-I2C-PULLUP", "fail"))
+        self.assertIn("F1", i2c_with_fuse["evidence"]["seriesProtection"])
+
+    def test_spi_mux_rejects_sensor_peer_and_role_conflicts(self):
+        sensor_peer = wide(
+            "U2",
+            [("SCK", "SPI_SCK"), ("MOSI", "SPI_MOSI"), ("MISO", "SPI_MISO"), ("CS", "SPI_CS")],
+            **{"Manufacturer Part": "BME280"},
+        )
+        peer_sensor_res = run_checks(bme280(), sensor_peer)
+        self.assertNotIn("R-BUS-MODE", {item["ruleId"] for item in peer_sensor_res})
+
+        wrong_role_host = spi_host("U1", "SPI_")
+        wrong_role_host["pinInfoMap"]["1"]["name"] = "SPI1_MISO"
+        wrong_role_res = run_checks(bme280(), wrong_role_host)
+        self.assertNotIn("R-BUS-MODE", {item["ruleId"] for item in wrong_role_res})
+        self.assertIn("I2C-PULLUP-SPI_MOSI", {item["id"] for item in wrong_role_res})
+
+    def test_audit_rejects_symlinks_empty_dirs_and_non_eprj3_files(self):
+        import os
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            empty_dir = root / "empty"
+            empty_dir.mkdir()
+            empty_run = subprocess.run(
+                [sys.executable, "-B", str(_AUDIT_PATH), str(empty_dir)],
+                check=False, capture_output=True, text=True,
+            )
+            self.assertEqual(empty_run.returncode, 1)
+
+            txt = root / "notes.txt"
+            txt.write_text("not a project", encoding="utf-8")
+            txt_run = subprocess.run(
+                [sys.executable, "-B", str(_AUDIT_PATH), str(txt)],
+                check=False, capture_output=True, text=True,
+            )
+            self.assertEqual(txt_run.returncode, 1)
+
+            proj = root / "sym_proj"
+            shutil.copytree(FIXTURE, proj)
+            sym_idx = root / "alias.eprj3"
+            os.symlink(proj / "PCB Sync Fixture.eprj3", sym_idx)
+            sym_idx_run = subprocess.run(
+                [sys.executable, "-B", str(_AUDIT_PATH), str(sym_idx)],
+                check=False, capture_output=True, text=True,
+            )
+            self.assertEqual(sym_idx_run.returncode, 1)
+
+            sym_board_proj = root / "sym_board"
+            shutil.copytree(FIXTURE, sym_board_proj)
+            epcb2 = sym_board_proj / "pcb" / "PCB1.epcb2"
+            real_board = root / "outside.epcb2"
+            shutil.move(str(epcb2), str(real_board))
+            os.symlink(real_board, epcb2)
+            sym_board_rows = audit.audit_paths([sym_board_proj / "PCB Sync Fixture.eprj3"])
+            self.assertEqual(len(sym_board_rows), 1)
+            self.assertFalse(sym_board_rows[0]["ok"])
+
+            secret = root / "secret.txt"
+            secret.write_text("KEEP", encoding="utf-8")
+            out_link = root / "out.json"
+            os.symlink(secret, out_link)
+            sym_out_run = subprocess.run(
+                [sys.executable, "-B", str(_AUDIT_PATH), str(FIXTURE), "--json", str(out_link)],
+                check=False, capture_output=True, text=True,
+            )
+            self.assertEqual(sym_out_run.returncode, 1)
+            self.assertEqual(secret.read_text(encoding="utf-8"), "KEEP")
+
+            sym_parent = root / "sym_parent"
+            real_dir = root / "real_dir"
+            real_dir.mkdir()
+            os.symlink(real_dir, sym_parent)
+            nested_out = sym_parent / "sub" / "audit.json"
+            sym_parent_run = subprocess.run(
+                [sys.executable, "-B", str(_AUDIT_PATH), str(FIXTURE), "--json", str(nested_out)],
+                check=False, capture_output=True, text=True,
+            )
+            self.assertEqual(sym_parent_run.returncode, 1)
+            self.assertFalse((real_dir / "sub" / "audit.json").exists())
+
+    def test_parallel_protection_reset_dangling_dnp_and_spi_injective_pins(self):
+        led_parallel = run_checks(
+            passive("LED1", "LED_A", "GND", "RED"),
+            passive("R3", "3V3", "LED_A", "1k"),
+            passive("R8", "3V3", "LED_A", "0R", **{"Manufacturer Part": "BLM18PG600SN1D"}),
+        )
+        self.assertEqual([item["status"] for item in led_parallel], ["unknown"])
+        self.assertIn("R8", led_parallel[0]["evidence"]["seriesProtection"])
+
+        led_dnp_parallel = run_checks(
+            passive("LED1", "LED_A", "GND", "RED"),
+            passive("R3", "3V3", "LED_A", "1k"),
+            passive("R8", "3V3", "LED_A", "0R", **{"Manufacturer Part": "BLM18PG600SN1D"}),
+            dnp=("R8",),
+        )
+        self.assertEqual([item["status"] for item in led_dnp_parallel], ["pass"])
+
+        i2c_parallel = run_checks(
+            i2c_chip(),
+            passive("R1", "BUS_DATA", "3V3", "4.7k"),
+            passive("FB1", "BUS_DATA", "3V3", "0R", **{"Manufacturer Part": "BLM18PG121SN1D"}),
+        )
+        self.assertEqual([item["status"] for item in i2c_parallel], ["unknown"])
+
+        stm_fallback = run_checks(
+            wide("U1", [("NRST", "")], **{"Manufacturer Part": "STM32G030", "Value": "CH340B"}),
+        )
+        self.assertEqual([item["status"] for item in stm_fallback], ["fail"])
+
+        dangling_esp, = run_checks(wide("U1", [("EN", "EN_NET")], **{"Manufacturer Part": "ESP32-S3-WROOM-1"}))
+        self.assertEqual((dangling_esp["ruleId"], dangling_esp["status"]), ("R-MCU-RESET", "unknown"))
+
+        small_mcu = {
+            "props": {"Designator": "U1", "Manufacturer Part": "CH32V003F4P6", "FootprintName": "SOP8", "Value": ""},
+            "pinInfoMap": {
+                "1": {"number": "1", "name": "NRST", "net": ""},
+                "2": {"number": "2", "name": "VDD", "net": "3V3"},
+                "3": {"number": "3", "name": "VSS", "net": "GND"},
+            },
+        }
+        small_res, = run_checks(small_mcu)
+        self.assertEqual((small_res["ruleId"], small_res["status"]), ("R-MCU-RESET", "fail"))
+
+        reset_dnp_fb, = run_checks(
+            wide("U1", [("NRST", "RESET")], **{"Manufacturer Part": "STM32F103C8T6"}),
+            passive("R1", "3V3", "RESET", "10k"),
+            passive("FB1", "RESET", "GND", "600R"),
+            dnp=("FB1",),
+        )
+        self.assertEqual(reset_dnp_fb["status"], "pass")
+
+        shared_pin_host = spi_host("U1", "SPI_")
+        shared_pin_host["pinInfoMap"]["4"]["number"] = shared_pin_host["pinInfoMap"]["1"]["number"]
+        shared_pin_host["pinInfoMap"]["5"] = {"number": "5", "name": "MOSI", "net": "SPI_MOSI"}
+        shared_res = run_checks(bme280(), shared_pin_host)
+        self.assertNotIn("R-BUS-MODE", {item["ruleId"] for item in shared_res})
 
 
 if __name__ == "__main__":

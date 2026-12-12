@@ -11,9 +11,9 @@ _IDENTITY_FIELDS = (
     "Manufacturer Part", "Name", "Value", "DeviceName", "LCSC Part Name",
     "Description", "Comment", "FootprintName",
 )
-_RESET_FIELDS = (
-    "Manufacturer Part", "Name", "Value", "DeviceName", "LCSC Part Name",
-)
+_TRUSTED_IDENTITY_FIELDS = ("Manufacturer Part", "LCSC Part Name", "DeviceName")
+_FALLBACK_IDENTITY_FIELDS = ("Name", "Value")
+_RESET_FIELDS = (*_TRUSTED_IDENTITY_FIELDS, *_FALLBACK_IDENTITY_FIELDS)
 
 _BEAD_REF = re.compile(r"FB\d+[A-Z0-9]*", re.IGNORECASE)
 _FUSE_REF = re.compile(r"F\d+[A-Z0-9]*", re.IGNORECASE)
@@ -187,9 +187,7 @@ def component_identity(props):
     return _blob(props, _RESET_FIELDS)
 
 
-def match_reset_policies(props):
-    """Return reset policies whose pattern hits the component identity, in table order."""
-    identity = component_identity(props)
+def _collect_reset_policies(identity):
     found = []
     for policy in RESET_POLICIES:
         match = policy["pattern"].search(identity)
@@ -204,6 +202,14 @@ def match_reset_policies(props):
             "allowFloating": bool(policy.get("allowFloating")),
         })
     return found
+
+
+def match_reset_policies(props):
+    """Return reset policies, restricting fallback to entries with empty trusted fields."""
+    trusted_text = _blob(props, _TRUSTED_IDENTITY_FIELDS)
+    if trusted_text.strip():
+        return _collect_reset_policies(trusted_text)
+    return _collect_reset_policies(_blob(props, _FALLBACK_IDENTITY_FIELDS))
 
 
 def match_multiplexed_part(schematic_part, effective_part):
@@ -232,15 +238,18 @@ def match_known_i2c(part):
 def protection_kind(ref, props):
     """Return ``ptc``, ``ferrite``, or ``None``.
 
-    Reference designators are classified before free text so a normal ``R*`` 0 Ω
-    jumper is not treated as a fuse, and an ``FB*`` bead is not treated as a PTC.
+    Reference designators are checked first. Free-text prose fields such as
+    ``Description`` and ``Comment`` never reclassify an ``R*`` 0 Ω resistor as
+    a fuse or bead, and ``Name``/``Value`` only apply when trusted part fields
+    are absent.
     """
     ref_text = str(ref or "").strip()
-    blob = _blob(props, _IDENTITY_FIELDS)
     if _BEAD_REF.fullmatch(ref_text):
         return "ferrite"
     if _FUSE_REF.fullmatch(ref_text):
         return "ptc"
+    trusted = _blob(props, _TRUSTED_IDENTITY_FIELDS)
+    blob = trusted if trusted.strip() else _blob(props, _FALLBACK_IDENTITY_FIELDS)
     if _BEAD_TEXT.search(blob):
         return "ferrite"
     if _PTC_TEXT.search(blob):

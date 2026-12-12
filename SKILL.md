@@ -53,6 +53,7 @@ python3 scripts/pcb_doctor.py pcb-sync <evidence.json> <project.eprj3>
 python3 scripts/pcb_doctor.py pack-check <evidence.json> <cpl.csv> [--project <project.eprj3>]
 python3 scripts/pcb_doctor.py report <evidence-or-report.json> --out report.html
 python3 scripts/pcb_doctor.py mcp
+python3 scripts/pcb_doctor.py serve --port 18765
 ```
 
 `demo` 不写 `examples/`。它用 Basis 设计、`bom-r2-dnp.csv`、Basis CPL、Gerber 和演示工程跑混包，并把 `r2-dnp.json` 当作另一候选，所以 `classification` 可以是 `mixed`。同一条命令再跑 `bom-basis.csv` 的健康单。默认打印 JSON，退出码 `0` 只表示演示跑完。`firmware-check` 的板文件和 Zephyr 构建不在本仓库里，路径见 [examples/xiao-sense/README.md](examples/xiao-sense/README.md)。

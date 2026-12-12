@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import tempfile
 import time
 
 
@@ -36,26 +37,80 @@ METRIC_FIELDS = (
 )
 
 
-def discover_projects(paths):
-    """Return ``*.eprj3`` files in deterministic path order."""
+_MACOS_ROOT_SYMLINKS = {Path("/tmp"), Path("/var"), Path("/etc")} if sys.platform == "darwin" else set()
+
+
+def _has_user_symlink(path: Path) -> bool:
+    probe = Path(os.path.abspath(os.fspath(path)))
+    while True:
+        if probe not in _MACOS_ROOT_SYMLINKS and probe.is_symlink():
+            return True
+        if probe.parent == probe:
+            return False
+        probe = probe.parent
+
+
+def _is_within(child: Path, parent: Path) -> bool:
+    try:
+        child.relative_to(parent)
+        return True
+    except ValueError:
+        return False
+
+
+def _discover(paths):
+    """Return discovered ``*.eprj3`` files plus ``(path, reason)`` rejections."""
     found = []
-    missing = []
+    rejected = []
     for raw in paths:
         path = Path(raw)
-        if not path.exists():
-            missing.append(path)
+        if path.is_symlink() or _has_user_symlink(path):
+            rejected.append((path, "拒绝跟随符号链接"))
+            continue
+        if not os.path.lexists(path):
+            rejected.append((path, "路径不存在"))
             continue
         if path.is_file():
-            if path.suffix.lower() == ".eprj3":
-                found.append(path.resolve())
+            if path.suffix.lower() != ".eprj3":
+                rejected.append((path, "不是有效的 .eprj3 工程索引或目录"))
+                continue
+            found.append(path.resolve())
             continue
-        for dirpath, dirnames, filenames in os.walk(path):
-            dirnames[:] = sorted(name for name in dirnames if name != ".git")
+        if not path.is_dir():
+            rejected.append((path, "不是有效的 .eprj3 工程索引或目录"))
+            continue
+        root_resolved = path.resolve()
+        for dirpath, dirnames, filenames in os.walk(path, followlinks=False):
+            kept_dirs = []
+            for name in sorted(dirnames):
+                if name == ".git":
+                    continue
+                subdir = Path(dirpath, name)
+                if subdir.is_symlink():
+                    rejected.append((subdir, "符号链接目录被拒绝"))
+                    continue
+                kept_dirs.append(name)
+            dirnames[:] = kept_dirs
             for name in sorted(filenames):
-                if name.lower().endswith(".eprj3"):
-                    found.append(Path(dirpath, name).resolve())
+                if not name.lower().endswith(".eprj3"):
+                    continue
+                candidate = Path(dirpath, name)
+                if candidate.is_symlink():
+                    rejected.append((candidate, "符号链接工程文件被拒绝"))
+                    continue
+                resolved = candidate.resolve()
+                if not _is_within(resolved, root_resolved):
+                    rejected.append((candidate, "越界工程路径被拒绝"))
+                    continue
+                found.append(resolved)
     unique = sorted(set(found), key=lambda item: str(item))
-    return unique, missing
+    return unique, rejected
+
+
+def discover_projects(paths):
+    """Return ``*.eprj3`` files in deterministic path order."""
+    unique, rejected = _discover(paths)
+    return unique, [path for path, _ in rejected]
 
 
 def _empty_metrics():
@@ -115,12 +170,30 @@ def _pcb_titles(project):
     return titles
 
 
+def _check_project_paths(project: Path):
+    if project.is_symlink() or _has_user_symlink(project):
+        raise EvidenceError(f"拒绝跟随符号链接工程文件：{project}")
+    project_root = project.parent
+    if project_root.is_symlink() or _has_user_symlink(project_root):
+        raise EvidenceError(f"拒绝跟随符号链接工程目录：{project_root}")
+    root_resolved = project_root.resolve()
+    pcb_dir = project_root / "pcb"
+    if pcb_dir.is_symlink():
+        raise EvidenceError(f"拒绝跟随符号链接 PCB 目录：{pcb_dir}")
+    if pcb_dir.is_dir():
+        for entry in sorted(pcb_dir.iterdir()):
+            if entry.suffix.lower() == ".epcb2":
+                if entry.is_symlink() or not _is_within(entry.resolve(), root_resolved):
+                    raise EvidenceError(f"拒绝跟随符号链接或越界 PCB 文件：{entry}")
+
+
 def audit_project(project, pcb_name=None):
     """Inspect one ``.eprj3``. Errors stay on the row; they do not abort the batch."""
     label = str(project) if pcb_name is None else f"{project}#{pcb_name}"
     row = _blank_row(label)
     started = time.perf_counter()
     try:
+        _check_project_paths(Path(project))
         parsed = inspect_project_pcb(project, pcb_name)
     except EvidenceError as error:
         row["inspectSeconds"] = round(time.perf_counter() - started, 6)
@@ -132,8 +205,11 @@ def audit_project(project, pcb_name=None):
         return row
     row["inspectSeconds"] = round(time.perf_counter() - started, 6)
     try:
+        pcb_path = Path(parsed["pcbFile"])
+        if pcb_path.is_symlink() or not _is_within(pcb_path.resolve(), Path(project).parent.resolve()):
+            raise EvidenceError(f"拒绝跟随符号链接或越界 PCB 文件：{pcb_path}")
         parse_started = time.perf_counter()
-        parsed_again = parse_epcb2(parsed["pcbFile"])
+        parsed_again = parse_epcb2(pcb_path)
         row["epcb2ParseSeconds"] = round(time.perf_counter() - parse_started, 6)
         parsed = parsed_again
     except EvidenceError as error:
@@ -159,11 +235,11 @@ def audit_projects(project):
 
 
 def audit_paths(paths):
-    projects, missing = discover_projects(paths)
+    projects, rejected = _discover(paths)
     rows = []
-    for path in missing:
+    for path, reason in rejected:
         row = _blank_row(path)
-        row["error"] = "路径不存在"
+        row["error"] = reason
         rows.append(row)
     for project in projects:
         rows.extend(audit_projects(project))
@@ -235,7 +311,28 @@ def _write_output(text, destination):
         if not text.endswith("\n"):
             sys.stdout.write("\n")
         return
-    Path(destination).write_text(text, encoding="utf-8")
+    dest = Path(destination)
+    if dest.is_symlink() or _has_user_symlink(dest):
+        raise EvidenceError(f"拒绝写入符号链接输出路径：{dest}")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if _has_user_symlink(dest.parent):
+        raise EvidenceError(f"拒绝写入符号链接目录：{dest.parent}")
+    resolved_parent = dest.parent.resolve()
+    resolved_target = resolved_parent / dest.name
+    if resolved_target.is_symlink():
+        raise EvidenceError(f"拒绝写入符号链接输出路径：{dest}")
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=str(resolved_parent), prefix=f".{dest.name}.", delete=False,
+        ) as handle:
+            tmp_path = Path(handle.name)
+            handle.write(text)
+        os.replace(tmp_path, resolved_target)
+        tmp_path = None
+    finally:
+        if tmp_path is not None and tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
 
 
 def main(argv=None):
@@ -249,13 +346,20 @@ def main(argv=None):
     if not targets:
         parser.error("请至少提供一个目录、.eprj3 文件或 --repo-root")
     rows = audit_paths(targets)
+    if not rows:
+        sys.stderr.write("未发现任何 .eprj3 工程文件。\n")
+        return 1
     markdown = render_markdown(rows)
     document = render_json(rows)
-    if args.json is None and args.md is None:
-        _write_output(markdown, "-")
-    else:
-        _write_output(document, args.json)
-        _write_output(markdown, args.md)
+    try:
+        if args.json is None and args.md is None:
+            _write_output(markdown, "-")
+        else:
+            _write_output(document, args.json)
+            _write_output(markdown, args.md)
+    except (EvidenceError, OSError) as error:
+        sys.stderr.write(f"{error}\n")
+        return 1
     return 0 if all(row["ok"] for row in rows) else 1
 
 

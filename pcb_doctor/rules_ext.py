@@ -136,10 +136,71 @@ def _add_resistor_sources(evidence, selected, resolved, components):
 
 
 def _pin_is_reset(name, hits):
-    label = name.upper()
-    if RESET_PIN.fullmatch(label):
+    aliases = [part.strip() for part in name.upper().split("/") if part.strip()]
+    if any(RESET_PIN.fullmatch(alias) for alias in aliases):
         return True
-    return any(label in hit["extraPins"] for hit in hits)
+    return any(alias in hit["extraPins"] for hit in hits for alias in aliases)
+
+
+_SPI_ROLE_ALIASES = {
+    "SCK": {"SCK", "SCLK"},
+    "MOSI": {"MOSI", "SDO", "COPI"},
+    "MISO": {"MISO", "SDI", "CIPO"},
+    "CS": {"CS", "NSS", "SS"},
+}
+_ALL_SPI_TOKENS = frozenset().union(*_SPI_ROLE_ALIASES.values())
+
+
+def _two_pin_parts(components, *prefixes):
+    combined = {}
+    for prefix in prefixes:
+        for nets, refs in between(components, prefix).items():
+            combined.setdefault(nets, []).extend(refs)
+    return {nets: sorted(refs) for nets, refs in combined.items()}
+
+
+def _valid_spi_peer(peer, nets, components, effective, terminals):
+    peer_props = components[peer]["props"]
+    if match_multiplexed_part(
+            peer_props.get("Manufacturer Part"),
+            effective.get(peer, {}).get("Manufacturer Part"),
+    ) is not None:
+        return False
+    role_pins = {
+        role: [pin for pin in terminals[peer] if pin["net"] == net and str(pin.get("number") or "").strip()]
+        for role, net in nets.items()
+    }
+    if any(not attached for attached in role_pins.values()):
+        return False
+    compatible_numbers = {}
+    for role, attached in role_pins.items():
+        valid_nums = []
+        for pin in attached:
+            tokens = set(_tokens(pin["name"]))
+            explicit = tokens & _ALL_SPI_TOKENS
+            if explicit and not (explicit & _SPI_ROLE_ALIASES[role]):
+                return False
+            num = str(pin["number"]).strip()
+            if num not in valid_nums:
+                valid_nums.append(num)
+        if not valid_nums:
+            return False
+        compatible_numbers[role] = valid_nums
+    used = set()
+    roles = sorted(compatible_numbers, key=lambda r: len(compatible_numbers[r]))
+
+    def _assign(idx):
+        if idx == len(roles):
+            return True
+        for num in compatible_numbers[roles[idx]]:
+            if num not in used:
+                used.add(num)
+                if _assign(idx + 1):
+                    return True
+                used.remove(num)
+        return False
+
+    return _assign(0)
 
 
 def _without_protection(refs, components):
@@ -206,7 +267,9 @@ def _spi_muxes(components, effective, terminals, connections, rails, ground):
                 {other for other, _ in connections[net] if other != ref and other in effective
                  and other.startswith("U") and len(terminals[other]) >= 4} for net in nets.values()))
             if len(peers) == 1:
-                yield ref, signals, nets, next(iter(peers))
+                peer = next(iter(peers))
+                if _valid_spi_peer(peer, nets, components, effective, terminals):
+                    yield ref, signals, nets, peer
 
 
 def _i2c_checks(components, basis, effective, omissions, terminals, connections, rails, resistors, ground):
@@ -245,6 +308,7 @@ def _i2c_checks(components, basis, effective, omissions, terminals, connections,
         ref, pin = bus_pins[0]
         candidates = _pullups(resistors, net, rails)
         candidates, protection = _without_protection(candidates, components)
+        fitted_protection = [part for part in protection if part in effective]
         if protection and not candidates:
             yield _finding(
                 "R-I2C-PULLUP", ref, pin, f"{net} I²C 上拉", "fail",
@@ -271,6 +335,12 @@ def _i2c_checks(components, basis, effective, omissions, terminals, connections,
             elif not valid_ohms:
                 selected = unknown
                 status, message = "unknown", f"无法核验 {unknown} 的上拉阻值。"
+            elif fitted_protection:
+                status, severity = "unknown", "warning"
+                message = (
+                    f"{net} 上拉路径还并接已装配的 {'、'.join(fitted_protection)}（PTC 或磁珠），"
+                    "直流等效阻抗被旁路，无法确认合法上拉。"
+                )
             else:
                 multiple = len(valid_ohms) > 1
                 if multiple:
@@ -301,6 +371,8 @@ def _i2c_checks(components, basis, effective, omissions, terminals, connections,
         else:
             message = f"{net} 缺少连接到供电轨的上拉电阻。"
         evidence = _part_evidence("pullups", "installedPullups", candidates, fitted, selected, components, basis, effective)
+        if fitted_protection:
+            evidence["seriesProtection"] = fitted_protection
         _add_resistor_sources(evidence, selected, resolved, components)
         if status == "unknown":
             hint += RESISTANCE_HINT
@@ -387,9 +459,11 @@ def _is_reset_input_only_peer(peer, net, terminals, components):
 def _reset_checks(components, basis, effective, omissions, terminals, connections, rails, resistors, capacitors,
                   ground):
     for ref, part_pins in terminals.items():
-        if not ref.startswith("U") or len(part_pins) < 12 or ref in omissions:
+        if not ref.startswith("U") or ref in omissions:
             continue
         hits = match_reset_policies(components[ref]["props"])
+        if len(part_pins) < (3 if hits else 12):
+            continue
         for pin in part_pins:
             if not _pin_is_reset(pin["name"], hits):
                 continue
@@ -400,7 +474,8 @@ def _reset_checks(components, basis, effective, omissions, terminals, connection
                 yield _reset_finding(ref, pin, title, "fail", f"{ref} 的复位引脚直接接地。", hits, hint=hint)
                 continue
             if not net:
-                float_ok = next((hit for hit in hits if hit["allowFloating"]), None)
+                has_external_rc = any(hit["kind"] == "external-rc" for hit in hits)
+                float_ok = None if has_external_rc else next((hit for hit in hits if hit["allowFloating"]), None)
                 if float_ok:
                     matched = float_ok["matchedPart"]
                     yield _reset_finding(
@@ -478,19 +553,27 @@ def _reset_checks(components, basis, effective, omissions, terminals, connection
             valid_pullup = bool(values) and all(ohms is not None and ohms > 0 for ohms in values.values())
             cap_values = [_capacitance_pf(effective[cap]["Value"]) for cap in caps]
             valid_cap = any(pf is not None and pf > 0 for pf in cap_values)
-            if valid_pullup or valid_cap or peers:
+            fitted_prot_down = [part for part in protection_pulldowns if part in effective]
+            fitted_prot_up = [part for part in protection_pullups if part in effective]
+            if fitted_prot_down or fitted_prot_up:
+                shown = "、".join([*fitted_prot_down, *fitted_prot_up])
+                evidence = dict(evidence)
+                evidence["seriesProtection"] = [*fitted_prot_down, *fitted_prot_up]
+                yield _reset_finding(
+                    ref, pin, title, "unknown",
+                    f"{shown} 被识别为已装配 PTC 或磁珠，不把它当成可确定阻值的复位元件或 0 Ω 跳线。",
+                    hits, severity="warning", evidence=evidence, hint=hint,
+                )
+            elif valid_pullup or valid_cap or peers:
                 yield _reset_finding(ref, pin, title, "pass", f"{net} 已连接外部复位电路。", hits,
                                      severity="warning", evidence=evidence)
             elif fitted:
                 yield _reset_finding(ref, pin, title, "unknown", f"无法核验 {net} 的复位上拉阻值。", hits,
                                      severity="warning", evidence=evidence, hint=hint + RESISTANCE_HINT)
-            elif protection_pulldowns or protection_pullups:
-                shown = "、".join([*protection_pulldowns, *protection_pullups])
-                evidence = dict(evidence)
-                evidence["seriesProtection"] = [*protection_pulldowns, *protection_pullups]
+            elif any(hit["kind"] == "external-rc" for hit in hits):
                 yield _reset_finding(
                     ref, pin, title, "unknown",
-                    f"{shown} 被识别为 PTC 或磁珠，不把它当成 0 Ω 跳线。",
+                    f"{ref} 的复位引脚仅连接网络 {net}，未检出外部上拉/电容或驱动器件，无法确认复位电路。",
                     hits, severity="warning", evidence=evidence, hint=hint,
                 )
 
@@ -524,6 +607,7 @@ def _led_checks(components, basis, effective, omissions, terminals, rails, resis
         else:
             continue
         candidates, protection = _without_protection(candidates, components)
+        fitted_protection = [part for part in protection if part in effective]
         if protection and not candidates:
             yield _finding(
                 "R-LED-LIMIT", ref, pin, title, "fail",
@@ -547,6 +631,12 @@ def _led_checks(components, basis, effective, omissions, terminals, rails, resis
                 severity, message = "critical", f"{zero} 为 0 Ω，无法限制 {ref} 的电流。"
             elif low:
                 message = f"{low} 的串联限流阻值过低（{values[low]:f} Ω，低于 22 Ω），无法可靠限制 {ref} 的电流。"
+            elif fitted_protection:
+                status = "unknown"
+                message = (
+                    f"{ref} 串联限流电阻旁并联装配了 {'、'.join(fitted_protection)}（PTC 或磁珠），"
+                    "直流下会旁路限流电阻，无法确认安全限流。"
+                )
             elif all(ohms is not None and ohms >= 22 for ohms in values.values()):
                 status, message, hint = "pass", f"{ref} 已装配串联限流电阻 {selected}。", ""
             else:
@@ -566,6 +656,8 @@ def _led_checks(components, basis, effective, omissions, terminals, rails, resis
         evidence = _part_evidence(
             "seriesResistors", "installedSeriesResistors", candidates, fitted, selected, components, basis, effective,
         )
+        if fitted_protection:
+            evidence["seriesProtection"] = fitted_protection
         _add_resistor_sources(evidence, selected, resolved, components)
         yield _finding("R-LED-LIMIT", ref, pin, title, status, message,
                        severity=severity, evidence=evidence, hint=hint, restore=restore)
@@ -595,7 +687,8 @@ def extended_checks(components, basis, effective, omissions, ground="GND"):
                 or (is_regulator and any(name in {"OUT", "VOUT"} for name in aliases))
             ):
                 rails.add(net)
-    resistors, capacitors = between(components, "R"), between(components, "C")
+    resistors = _two_pin_parts(components, "R", "F", "FB")
+    capacitors = between(components, "C")
     return [
         *_i2c_checks(components, basis, effective, omissions, terminals, connections, rails, resistors, ground),
         *_crystal_checks(components, basis, effective, omissions, terminals, capacitors, ground),

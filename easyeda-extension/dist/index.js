@@ -19,7 +19,7 @@
 }(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
 
-  var VERSION = '0.6.2';
+  var VERSION = '0.7.0';
   var SCHEMA = 'pcb-doctor/easyeda-assembly/v1';
   var HOMEPAGE = 'https://github.com/lsaac1208/pcb-doctor';
   var TOPIC = '#嘉立创EDA AI生态热身赛';
@@ -704,19 +704,21 @@
       token = await storage.getExtensionUserConfig('pcbDoctorBridgeToken');
     }
     url = asText(url || DEFAULT_BRIDGE).replace(/\/$/, '');
-    if (!/^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]{1,5})?$/.test(url)) {
+    var urlMatch = /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::([0-9]{1,5}))?$/.exec(url);
+    if (!urlMatch || (urlMatch[1] && (Number(urlMatch[1]) < 1 || Number(urlMatch[1]) > 65535))) {
       throw new Error('只允许本机回环地址。');
     }
     return { url: url, token: token || '' };
   }
 
-  async function postToBridge(config, path, payload) {
+  async function postToBridge(config, path, payload, timeoutMs) {
     var api = hostEda();
     var headers = { 'Content-Type': 'application/json' };
     if (config.token) headers.Authorization = 'Bearer ' + config.token;
     var controller = typeof AbortController === 'function' ? new AbortController() : null;
     var options = { headers: headers, redirect: 'error', credentials: 'omit' };
     var body = JSON.stringify(payload);
+    var waitMs = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 5000;
     var timer;
     async function request() {
       var response;
@@ -734,6 +736,7 @@
       var report = await response.json();
       if (!report || report.schema !== 'pcb-doctor/report/v2' ||
           ['pass', 'fail', 'unknown'].indexOf(report.status) < 0 ||
+          typeof report.healthScore !== 'number' || !Number.isFinite(report.healthScore) ||
           !Array.isArray(report.checks) || !Array.isArray(report.blockingDesignators) ||
           !Array.isArray(report.missingStages) || typeof report.orderVerified !== 'boolean' ||
           (path === '/v1/pre-order' && !report.stages)) throw new Error('Invalid report');
@@ -744,7 +747,7 @@
         timer = setTimeout(function () {
           if (controller) controller.abort();
           reject(new Error('Timeout'));
-        }, 1500);
+        }, waitMs);
       });
       return await Promise.race([request(), timeout]);
     } finally {
@@ -778,7 +781,7 @@
         payload.requireFull = input.requireFull;
         payload.projectPath = input.projectPath;
       }
-      var report = await postToBridge(config, order ? '/v1/pre-order' : '/v1/audit', payload);
+      var report = await postToBridge(config, order ? '/v1/pre-order' : '/v1/audit', payload, input.bridgeTimeoutMs);
       report.kernelSource = 'python-local-bridge';
       report.partialRules = false;
       report.blockingPrimitiveIds = lookupPrimitiveIds(evidence.netlist, report.blockingDesignators);
@@ -795,7 +798,11 @@
     report.orderVerified = false;
     report.partialRules = true;
     report.warning = OFFLINE_WARNING;
-    if (error) report.bridgeError = error;
+    if (error) {
+      report.bridgeFailed = true;
+      report.bridgeError = error;
+      if (report.status === 'pass') report.status = 'unknown';
+    }
     return report;
   }
 

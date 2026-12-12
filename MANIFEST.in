@@ -1,4 +1,4 @@
-include SKILL.md tools/package_firmware_review.py .github/workflows/ci.yml
+include SKILL.md tools/package_firmware_review.py tools/audit_external_projects.py .github/workflows/ci.yml
 recursive-include tests *.py
 recursive-include examples *.json *.csv *.epcb2 *.epan2 *.eprj3 *.esch2 *.evar *.ecfg *.overlay *.md *.py *.png
 include examples/demo-board/gerber.zip

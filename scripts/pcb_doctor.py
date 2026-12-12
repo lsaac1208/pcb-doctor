@@ -555,6 +555,7 @@ def main():
     auth.add_argument("--token", help="指定访问令牌，默认随机生成")
     auth.add_argument("--allow-no-token", action="store_true", help="允许本机无令牌请求，限可信桌面环境")
     bridge.add_argument("--project-root", type=Path, help="允许只读核对该目录下的 .eprj3 工程，默认关闭")
+    bridge.add_argument("--cors-origin", action="append", default=[], help="额外允许受信任的本机 Origin，可重复")
 
     demo = commands.add_parser("demo", help="零参数演示 Basis 设计错配 R2-DNP 发单 BOM，并对照健康 BOM")
     demo.add_argument("--html-out", type=Path, help="可选：把混包总检 HTML 写到 examples/ 与源工程之外")
@@ -571,7 +572,8 @@ def main():
             from pcb_doctor.local_bridge import serve
 
             return serve(host=args.host, port=args.port, token=args.token,
-                         allow_no_token=args.allow_no_token, project_root=args.project_root)
+                         allow_no_token=args.allow_no_token, project_root=args.project_root,
+                         cors_origins=args.cors_origin)
         if args.command == "collect":
             result = collect(args.project, args.schematic, args.variant, args.eda_cli,
                              cpl_out=args.cpl_out, pcb_name=args.pcb)

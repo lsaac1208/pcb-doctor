@@ -1,6 +1,6 @@
 # PCB Doctor 3 分钟一镜到底录屏脚本
 
-> 本文保留早期试跑的命令输出、版本号和计数。使用 v0.6.2 时，请按[当前核验说明](verification-0.6.2.md)重跑并记录本机结果。
+> 本文保留早期试跑的命令输出、版本号和计数。使用 v0.7.0 时，请按[当前核验说明](verification-0.7.0.md)重跑并记录本机结果。
 
 面向评委，以及 B 站、立创开源广场的发布稿。总长 **180 秒**，一条长镜头，中间不剪成多条故事。发布标题、简介和口播里保留官方话题 `#嘉立创EDA AI生态热身赛`。
 
@@ -321,7 +321,7 @@ python3 -B scripts/demo_mcp_client.py --framing content-length --json
 PCB Doctor MCP 演示
 帧协议 ndjson
 [1/6] initialize
-      状态 就绪 · 服务 pcb-doctor 0.6.2 · 协议 2024-11-05
+      状态 就绪 · 服务 pcb-doctor 0.7.0 · 协议 2024-11-05
 [2/6] notifications/initialized
       状态 已发送 · 该通知无响应
 [3/6] tools/list
@@ -341,7 +341,7 @@ PCB Doctor MCP 演示
 demo exit=0
 ```
 
-`--json` 与 `--framing content-length` 一起跑时，stdout 是 JSON，`ok` 为 `true`，`framing` 为 `content-length`，`toolCount` 为 `11`。三条 headline 与上面三道门禁相同：R2 阻断、`J1.B5` 从原理图 `GND` 漂到 PCB `CC2`、贴片坐标 DNP 泄漏 R2。健康度依次是 `75`、`75`、`50`。文本模式的 `initialize` 行是 `服务 pcb-doctor 0.6.2`。`.eext` 扩展在嘉立创 EDA 桌面里的实机导入画面还没录，发布成片前不要用这段 MCP 终端代替点击导入。
+`--json` 与 `--framing content-length` 一起跑时，stdout 是 JSON，`ok` 为 `true`，`framing` 为 `content-length`，`toolCount` 为 `11`。三条 headline 与上面三道门禁相同：R2 阻断、`J1.B5` 从原理图 `GND` 漂到 PCB `CC2`、贴片坐标 DNP 泄漏 R2。健康度依次是 `75`、`75`、`50`。文本模式的 `initialize` 行是 `服务 pcb-doctor 0.7.0`。`.eext` 扩展在嘉立创 EDA 桌面里的实机导入画面还没录，发布成片前不要用这段 MCP 终端代替点击导入。
 
 pcb-sync 用的是建模快照 `drifted.json`，pack-check 用的是夹具 `usbc-dnp-leaked.csv`。口播不要把它们说成工厂文件。
 

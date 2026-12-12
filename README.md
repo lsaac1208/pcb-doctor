@@ -21,8 +21,8 @@ python3 -B -m pcb_doctor pre-order examples/demo-board/basis.json --require-full
 
 `examples/demo-board/` 的实物打样和通电对比还没做。`.eext` 在嘉立创 EDA 桌面里的点击导入也还没录屏。离线命令通过，不能写成已经回板或已经在桌面扩展里点过导入。
 
-- **当前源码为 v0.6.2**。历史版本请使用对应标签的说明。详见 [核验范围与回归方法](docs/verification-0.6.2.md)。
-- **运行环境**为 Python 3.9+。核心 CLI 和 11 个 MCP 工具使用同一套 Python 规则，嘉立创原生检查只需标准库。桌面扩展用 JavaScript 做快速检查。实机取证需要嘉立创 EDA 专业版。
+- **当前源码为 v0.7.0**。历史版本请使用对应标签的说明。详见 [核验范围与回归方法](docs/verification-0.7.0.md)。
+- **运行环境**为 Python 3.9+。核心 CLI、11 个 MCP 工具与本机桥接 `serve` 使用同一套 Python 规则，嘉立创原生检查与跨仓库 `.epcb2` 审计只需标准库。桌面扩展用 JavaScript 做快速检查，配合 `pcb-doctor serve` 可直连完整 Python 规则核验引擎。实机取证需要嘉立创 EDA 专业版。
 - **参赛赛道**为工具生态赛道，`#嘉立创EDA AI生态热身赛` / `#嘉立创EDA CLI API AI硬件开发工具生态热身赛`。
 
 ## 复现一次装配混包
@@ -46,7 +46,7 @@ python3 -B -m pcb_doctor pre-order examples/demo-board/basis.json --require-full
 
 ![PCB Doctor 混合订单拦截离线 HTML 仪表盘实拍](docs/images/preorder-mixed-dashboard.png)
 
-> 基于 `v0.6.2` 离线 HTML 的无头浏览器实拍：顶部先给出「禁止投板 · orderVerified: 否」与 R2 / 订单冲突根因卡片，再展示 `25` 健康度（`60` 项检查：通过 `57`、失败 `3`）。
+> 基于 `v0.6.2` 同源样式渲染的离线 HTML 无头浏览器实拍：顶部先给出「禁止投板 · orderVerified: 否」与 R2 / 订单冲突根因卡片，再展示 `25` 健康度（`60` 项检查：通过 `57`、失败 `3`）。
 
 **用于发单核验时启用 `--require-full`，或在 MCP 传入 `"require_full": true`**。只有 `orderVerified=true` 才能得到 `pass`。默认模式可单独检查部分文件，缺少发单 BOM 时即使局部检查得到 100 分也不能确认订单。独立的已批准参考 CPL 可通过 `--reference-cpl` 添加。候选对照只说明装配内容是否匹配，无法证明文件来自哪次历史导出。
 
@@ -104,7 +104,7 @@ python3 -B -m unittest discover -s tests -v
 python3 -m pip install '.[firmware]'
 ```
 
-详见 [完整测试环境、构建与源码包复验](docs/verification-0.6.2.md)。`Ran` 包括跳过的用例，完整环境要求零跳过。
+详见 [完整测试环境、构建与源码包复验](docs/verification-0.7.0.md)。`Ran` 包括跳过的用例，完整环境要求零跳过。外部 9 仓库 28 块公开工程的实测表现见 [公开 EasyEDA Pro 28 板外部基准](docs/evidence/external-boards-benchmark.md)（27/28 成功离线解析，1 个源提交缺少 `.epcb2` 的工程安全报错）。
 
 ### 2. 嘉立创核心闭环实操（离线即跑）
 
@@ -141,7 +141,7 @@ python3 -B scripts/demo_mcp_client.py
 
 ### 3. 嘉立创扩展与 AI Agent
 
-在源码根目录运行 `python3 -B easyeda-extension/build_eext.py --out /tmp/pcb-doctor-ext-0.6.2.eext`，通过嘉立创 EDA 专业版扩展管理器导入。扩展支持快速体检、核对发单混包和导出快照，详情见 [扩展说明](easyeda-extension/README.md)。扩展没有比对 PCB 和 Gerber，始终返回 `orderVerified=false`。
+在源码根目录运行 `python3 -B easyeda-extension/build_eext.py --out /tmp/pcb-doctor-ext-0.7.0.eext`，通过嘉立创 EDA 专业版扩展管理器导入。扩展支持快速体检、核对发单混包、导出快照，以及在「关于」中凭令牌连接本机 `pcb-doctor serve` 回环服务以调用完整 9 类规则与 `pre-order` 核验（默认未连桥接或仅用离线子集时始终返回 `orderVerified=false`；详情见 [扩展说明](easyeda-extension/README.md)）。
 
 [SKILL.md](SKILL.md) 提供接入约定。MCP 共 11 个工具，其中 10 个只读，另外一个仅独占新建 HTML 报告。源码方式可使用以下配置，安装 wheel 后也可直接执行 `pcb-doctor-mcp`。
 
@@ -173,6 +173,7 @@ python3 -B scripts/demo_mcp_client.py
 | `report` | 将证据、`report/v2` 或 `fix --verify` 闭环结果渲染为零外链 CSP 离线单页 HTML | `0` 成功 / `2` 不可读 |
 | `firmware-check` | Labs：深入 Zephyr 4.2 编译产物（ELF/BIN/DWARF/DTS）× Seeed XIAO Sense v1.1 核验 | `0` pass / `1` fail / `2` unknown |
 | `mcp` | 启动零依赖 stdio MCP Server（JSON-RPC 2.0，NDJSON 与 `Content-Length` 双帧，11 工具） | `0` 正常退出 |
+| `serve` | 为嘉立创桌面扩展启动只读本机回环 HTTP 桥接（`127.0.0.1` / `::1`，默认随机令牌 + Origin/Host/并发保护，可选 `--project-root`） | `0` 正常退出 |
 
 ---
 
@@ -200,8 +201,8 @@ python3 -B -m pcb_doctor report "$work/fix.json" --out "$work/closed-loop.html"
 为验证同一「证据优先、绝不凭猜测放行」的门禁思路能否下探到**编译后的真实机器码**，我们在开源 **Seeed XIAO nRF52840 Sense v1.1 + Zephyr 4.2.0** 上实现了 `firmware-check`（需安装可选依赖 `pip install '.[firmware]'`）：直接从最终 `zephyr.dts`、`zephyr.elf`（符号表 + DWARF 结构体偏移）与 58,816 字节原始 `zephyr.bin` 定位仅差 2 个字节的 TWIM 引脚表与驱动 I²C 地址，再沿封装球位追到板级焊盘与发单 BOM。
 
 - 该外部样例硬件文件取自 Seeed 官方 KiCad v1.1 工程（详见 [examples/xiao-sense/README.md](examples/xiao-sense/README.md) 中对本机导入测试边界的说明）。
-- 为便于评委一键复现全部 5 组真实判例，已将对应编译产物与板级复现包 `xiao-sense-firmware-review-bundle.tar.gz` 随 [GitHub Release v0.6.2](https://github.com/lsaac1208/pcb-doctor/releases/tag/v0.6.2) 一起发布（SHA-256 校验与 5 组输出见 [XIAO 复现公开证据](docs/evidence/xiao-sense-replay-summary.md)），解压后执行 `python3 examples/xiao-sense/replay.py <解压目录>` 即可重放。
-- 完整的公开验证结果与可复现构建物清单见 [v0.6.2 公开核验汇总](docs/evidence/v0.6.2-verification-summary.md)。
+- 为便于评委一键复现全部 5 组真实判例，已将对应编译产物与板级复现包 `xiao-sense-firmware-review-bundle.tar.gz` 随 [GitHub Release v0.7.0](https://github.com/lsaac1208/pcb-doctor/releases/tag/v0.7.0) 一起发布（SHA-256 校验与 5 组输出见 [XIAO 复现公开证据](docs/evidence/xiao-sense-replay-summary.md)），解压后执行 `python3 examples/xiao-sense/replay.py <解压目录>` 即可重放。
+- 完整的公开验证结果与可复现构建物清单见 [v0.7.0 公开核验汇总](docs/evidence/v0.7.0-verification-summary.md)。
 
 ---
 
@@ -212,7 +213,9 @@ python3 -B -m pcb_doctor report "$work/fix.json" --out "$work/closed-loop.html"
 
 | 文档 | 内容 |
 | --- | --- |
-| [v0.6.2 核验说明](docs/verification-0.6.2.md) | 完整测试环境、发单检查范围与版本回归 |
+| [v0.7.0 核验说明](docs/verification-0.7.0.md) | 完整测试环境、发单检查范围与版本回归 |
+| [v0.7.0 公开核验汇总](docs/evidence/v0.7.0-verification-summary.md) | 跨 Python 版本实测、构建物 SHA-256 与演示输出 |
+| [外部 28 板公开基准](docs/evidence/external-boards-benchmark.md) | 9 个开源仓库 28 块 `.eprj3`/`.epcb2` 离线审计实测 |
 | [SKILL.md](SKILL.md) | AI Agent 接入与 11 工具 MCP 参数规范 |
 | [easyeda-extension/README.md](easyeda-extension/README.md) | 嘉立创原生 `.eext` 扩展工程与构建说明 |
 | [examples/demo-board/README.md](examples/demo-board/README.md) | 可打样 2 层双变体演示小板（Gerber / BOM / UTF-16LE CPL） |

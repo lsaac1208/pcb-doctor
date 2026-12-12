@@ -104,16 +104,20 @@ class LocalBridgeTests(unittest.TestCase):
             self.assertEqual(info["ruleCount"], 9)
             self.assertEqual(len(set(info["rules"])), 9)
             self.assertNotIn(server.token, json.dumps(info))
-            for origin in ("null", "http://localhost:123", "http://127.0.0.1:18765", "app://eda", "lceda://editor"):
+            for origin in (f"http://127.0.0.1:{server.server_port}", f"http://localhost:{server.server_port}",
+                           "app://eda", "lceda://editor"):
                 status, headers, _ = request(server, AUDIT, method="OPTIONS", Origin=origin)
                 self.assertEqual(status, 204)
                 self.assertEqual(headers["Access-Control-Allow-Origin"], origin)
                 self.assertIn("X-PCB-Doctor-Token", headers["Access-Control-Allow-Headers"])
-            for origin in ("https://example.org", "http://localhost.evil", "http://127.0.0.1:8@evil", "app://x/evil"):
+            for origin in ("null", "http://localhost:123", "https://example.org",
+                           "http://localhost.evil", "http://127.0.0.1:8@evil", "app://x/evil"):
                 for method in ("GET", "POST", "OPTIONS"):
                     status, headers, _ = request(server, HEALTH, method=method, Origin=origin)
                     self.assertEqual(status, 403)
                     self.assertNotIn("Access-Control-Allow-Origin", headers)
+            status, _, _ = request(server, HEALTH, method="GET", Host="attacker.example:18765")
+            self.assertEqual(status, 403)
             for path in (AUDIT, ORDER):
                 for auth in ({}, {"Authorization": "Bearer wrong"}, {"X-PCB-Doctor-Token": "wrong"}):
                     self.assertEqual(request(server, path, {}, **auth)[0], 401)
@@ -125,7 +129,7 @@ class LocalBridgeTests(unittest.TestCase):
             self.assertEqual(request(server, "/v1/fix", {})[0], 404)
             self.assertEqual(request(server, ORDER, method="GET")[0], 405)
             for bad in (b'{"evidence":{"a":1,"a":2}}', b'{"evidence":{},"evidence":{}}',
-                        b'{"evidence":{"a":NaN}}', b'{', b'[]', b'\xff', {}):
+                        b'{"evidence":{"a":NaN}}', b'{"evidence":{"a":1e309}}', b'{', b'[]', b'\xff', {}):
                 self.assertEqual(request(server, AUDIT, bad)[0], 400)
             for headers, expected in (({"Content-Type": "text/plain"}, 400),
                                       ({"Content-Type": "application/jsonp"}, 400),
@@ -183,15 +187,55 @@ class LocalBridgeTests(unittest.TestCase):
             self.assertFalse(kernel.call_args.kwargs["bom_path"].parent.exists())
 
     def test_project_root_opt_in_and_containment(self):
-        with listening(allow_no_token=True, project_root=DEMO) as server:
+        with self.assertRaises(EvidenceError):
+            listening(allow_no_token=True, project_root=DEMO).__enter__()
+        with listening(token="root-secret", project_root=DEMO) as server:
+            headers = {"Authorization": "Bearer " + server.token}
             data = {"evidence": snapshot(), "projectPath": str(PROJECT.relative_to(DEMO))}
-            status, _, report = request(server, ORDER, data)
+            status, _, report = request(server, ORDER, data, **headers)
             self.assertEqual(status, 200)
             self.assertIn("pcb-sync", report["stages"])
             other = next((DEMO.parent / "pcb-sync" / "project").glob("*.eprj3"))
-            self.assertEqual(request(server, ORDER, dict(data, projectPath=str(other)))[0], 400)
-        with tempfile.TemporaryDirectory() as folder, listening(allow_no_token=True, project_root=folder) as server:
+            self.assertEqual(request(server, ORDER, dict(data, projectPath=str(other)), **headers)[0], 400)
+        with tempfile.TemporaryDirectory() as folder, listening(token="root-secret", project_root=folder) as server:
+            headers = {"Authorization": "Bearer " + server.token}
             index = Path(folder) / "unsafe.eprj3"
             index.write_text("{}")
             (index.parent / "pcb").symlink_to(PROJECT.parent / "pcb", target_is_directory=True)
-            self.assertEqual(request(server, ORDER, dict(data, projectPath=index.name))[0], 400)
+            status, _, err = request(server, ORDER, dict(data, projectPath=index.name), **headers)
+            self.assertEqual(status, 400)
+            self.assertNotIn(folder, err["message"])
+            sym_idx = Path(folder) / "alias.eprj3"
+            sym_idx.symlink_to(PROJECT)
+            self.assertEqual(request(server, ORDER, dict(data, projectPath=sym_idx.name), **headers)[0], 400)
+
+    def test_cors_opt_in_and_concurrency_cap(self):
+        import socket
+        import threading
+
+        with listening(allow_no_token=True, cors_origins=("http://127.0.0.1:4321",), max_concurrency=1) as server:
+            status, headers, _ = request(server, HEALTH, method="GET", Origin="http://127.0.0.1:4321")
+            self.assertEqual(status, 200)
+            self.assertEqual(headers["Access-Control-Allow-Origin"], "http://127.0.0.1:4321")
+            blocked = threading.Event()
+            release = threading.Event()
+            from pcb_doctor import local_bridge as bridge_mod
+            real_report = bridge_mod._report
+
+            def slow_report(path, data, root):
+                blocked.set()
+                release.wait(2)
+                return real_report(path, data, root)
+
+            with patch.object(bridge_mod, "_report", slow_report):
+                results = []
+                first = threading.Thread(target=lambda: results.append(request(server, AUDIT, {"evidence": {}})[0]))
+                first.start()
+                self.assertTrue(blocked.wait(2))
+                with socket.create_connection(("127.0.0.1", server.server_port), timeout=2) as sock:
+                    sock.sendall(f"GET /v1/health HTTP/1.1\r\nHost: 127.0.0.1:{server.server_port}\r\n\r\n".encode())
+                    raw = sock.recv(256)
+                release.set()
+                first.join(2)
+                self.assertIn(b"503 Service Unavailable", raw)
+                self.assertEqual(results, [200])

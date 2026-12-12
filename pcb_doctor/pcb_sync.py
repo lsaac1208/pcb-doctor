@@ -196,6 +196,57 @@ def _pad_centers(definitions, links, placement, layer_type):
     return dict(centers)
 
 
+def _collect_component_pads(entries, definitions):
+    """Separate verified physical pads from element-less logical pin nets."""
+    pad_nets = defaultdict(set)
+    logical_nets = defaultdict(set)
+    instances = Counter()
+    links = []
+    count = 0
+    if definitions is not None:
+        for number, element, net in entries:
+            if element is None:
+                if net.strip():
+                    logical_nets[number].add(net)
+                else:
+                    logical_nets.setdefault(number, set())
+                count += 1
+                continue
+            # A self-id PAD_NET such as [PAD_NET, ref, "e58", "e58"] points at a pad
+            # element that is not in this footprint. It must not prove a connection,
+            # and it must not reject the rest of an otherwise valid board.
+            if number == element and element not in definitions:
+                continue
+            instances[number] += 1
+            links.append((number, element))
+            if net.strip():
+                pad_nets[number].add(net)
+            else:
+                pad_nets.setdefault(number, set())
+            count += 1
+    else:
+        for number, element, net in entries:
+            if element is None:
+                if net.strip():
+                    logical_nets[number].add(net)
+                else:
+                    logical_nets.setdefault(number, set())
+                count += 1
+                continue
+            if number == element:
+                continue
+            instances[number] += 1
+            links.append((number, element))
+            if net.strip():
+                pad_nets[number].add(net)
+            else:
+                pad_nets.setdefault(number, set())
+            count += 1
+    pads = {number: sorted(names) for number, names in sorted(pad_nets.items())}
+    logical_pads = {number: sorted(names) for number, names in sorted(logical_nets.items())}
+    return pads, logical_pads, instances, links, count
+
+
 def parse_epcb2(epcb2_path: Path) -> dict:
     """Replay live PCB records and index placed components by designator."""
     path = Path(epcb2_path)
@@ -205,9 +256,7 @@ def parse_epcb2(epcb2_path: Path) -> dict:
     known_stack = False
     ambiguous_stack = False
     attributes = defaultdict(dict)
-    pad_nets = defaultdict(lambda: defaultdict(set))
-    pad_instances = defaultdict(Counter)
-    pad_links = defaultdict(list)
+    pad_entries = defaultdict(list)
     nets = set()
     pad_count = 0
     for (kind, record_id), data in records.items():
@@ -235,25 +284,23 @@ def parse_epcb2(epcb2_path: Path) -> dict:
                 if key in ("Designator", "Footprint", "Device"):
                     attributes[data["parentId"]][key] = _text(data.get("value"))
             elif kind == "PAD_NET":
-                # Four-part ids name a footprint pad. Three-part ids are logical pin nets
-                # with no pad element, which public boards mix into the same log.
+                # Four-part ids name a physical footprint pad. Three-part ids are logical
+                # pin nets with no pad element, which public boards mix into the same log.
                 parts = json.loads(record_id, object_pairs_hook=unique_object)
                 if (not isinstance(parts, list) or not parts or parts[0] != kind
                         or len(parts) not in (3, 4)):
                     raise ValueError("复合记录 ID 无效")
                 _, component_id, number = parts[:3]
-                element = parts[3] if len(parts) == 4 else None
                 if not isinstance(component_id, str) or not component_id or type(number) not in (str, int):
                     raise ValueError("焊盘所属器件或编号无效")
+                if len(parts) == 4:
+                    element = parts[3]
+                    if not isinstance(element, str) or not element.strip():
+                        raise ValueError("焊盘元素 ID 无效")
+                else:
+                    element = None
                 net = _text(data["padNet"])
-                pad = pad_nets[component_id][str(number)]
-                pad_instances[component_id][str(number)] += 1
-                if net.strip():
-                    pad.add(net)
-                    nets.add(net)
-                if element is not None:
-                    pad_links[component_id].append((str(number), element))
-                pad_count += 1
+                pad_entries[component_id].append((str(number), element, net))
             elif kind == "NET":
                 _, name = _composite_id(kind, record_id, 2)
                 if _text(name).strip():
@@ -284,30 +331,17 @@ def parse_epcb2(epcb2_path: Path) -> dict:
                 footprint = _text(device_footprints[device_uuid])
             else:
                 footprint = ""
-            pads = {number: sorted(names) for number, names in sorted(pad_nets.get(component_id, {}).items())}
             definitions = footprint_pads.get(footprint)
             if component_id in local_pads:
                 definitions = {**(definitions or {}), **local_pads[component_id]}
-            links = pad_links[component_id]
-            if definitions is not None:
-                # A self-id PAD_NET such as [PAD_NET, ref, "e58", "e58"] points at a pad
-                # element that is not in this footprint. It must not prove a connection,
-                # and it must not reject the rest of an otherwise valid board.
-                kept = []
-                dropped = []
-                for number, element in links:
-                    if isinstance(element, str) and number == element and element not in definitions:
-                        dropped.append(number)
-                        continue
-                    kept.append((number, element))
-                if dropped:
-                    links = kept
-                    for number in set(dropped):
-                        if any(item[0] == number for item in kept):
-                            continue
-                        pads.pop(number, None)
-                        pad_instances[component_id].pop(number, None)
+            pads, logical_pads, comp_instances, links, comp_pad_count = _collect_component_pads(
+                pad_entries.get(component_id, ()),
+                definitions,
+            )
             centers = _pad_centers(definitions, links, data, layer.get("type"))
+            for names in pads.values():
+                nets.update(names)
+            pad_count += comp_pad_count
             components[ref] = {
                 "id": component_id,
                 "uniqueId": _text(data.get("attrs", {}).get("Unique ID")),
@@ -322,7 +356,9 @@ def parse_epcb2(epcb2_path: Path) -> dict:
                 "layerName": layer.get("name", ""),
                 "layerType": layer.get("type", ""),
                 "pads": pads,
-                "padInstances": dict(pad_instances[component_id]),
+                "logicalPads": logical_pads,
+                "hasPadDefinitions": definitions is not None,
+                "padInstances": dict(comp_instances),
                 "padCenters": centers,
                 "padCount": len(definitions) if definitions is not None else len({
                     element if isinstance(element, str) and element else number for number, element in links
@@ -582,6 +618,7 @@ def check_inspected_pcb(evidence: dict, pcb: Optional[dict], *, inspect_error=No
                     checks.append(_finding(f"MISSING-{ref}", f"{ref} 器件缺失", "fail",
                                            f"当前装配需要的器件 {ref} 未放置到 PCB。", target=target))
                 continue
+            footprint_missing_failed = False
             footprint, pcb_footprint = props.get("Footprint"), on_pcb["footprintUuid"]
             if required and footprint and footprint != pcb_footprint:
                 detail = (
@@ -592,10 +629,20 @@ def check_inspected_pcb(evidence: dict, pcb: Optional[dict], *, inspect_error=No
                 checks.append(_finding(f"FOOTPRINT-{ref}", f"{ref} 封装漂移", "fail",
                                        detail, target=target,
                                        evidence={"schematicFootprint": footprint, "pcbFootprint": pcb_footprint}))
+                footprint_missing_failed = not pcb_footprint
             elif required:
                 identity = _identity_check(ref, props, on_pcb)
                 if identity:
                     checks.append(identity)
+            if (not footprint_missing_failed and not on_pcb.get("hasPadDefinitions", False)
+                    and (pins or on_pcb["pads"] or on_pcb.get("logicalPads"))):
+                checks.append(_finding(
+                    f"PADS-{ref}", f"{ref} 封装焊盘定义", "unknown",
+                    f"PCB 器件 {ref} 缺少封装 PAD 定义，仅凭逻辑 PAD_NET 无法确认物理焊盘连接。",
+                    target=target,
+                    hint="请在嘉立创 EDA 中重新同步完整封装与焊盘后导出 .epcb2。",
+                ))
+                continue
             pcb_summary["checkedPins"] += sum(1 for net_name in pins.values() if net_name)
             # An omitted pin record must not hide a live PCB connection. Ignore
             # mechanical/NC pads with no net and no schematic counterpart.

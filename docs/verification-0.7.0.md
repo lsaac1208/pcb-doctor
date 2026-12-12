@@ -1,4 +1,4 @@
-# PCB Doctor v0.6.2 核验范围与复现
+# PCB Doctor v0.7.0 核验范围与复现
 
 ## 发单准入条件
 
@@ -29,6 +29,7 @@
 | [官方四层板](../examples/badge-firmware/README.md) 同一版工程的网表、PCB BOM、CPL 与 Gerber | 294 个电气器件、693 个联网引脚、727 个外层焊盘面、8 段板框、380 个过孔和 8 个器件镀通孔，669 项检查通过。另有 U6 工艺标记。去掉两份内铜文件后层叠检查失败。 |
 | 官方板固件清单 | 264 件重建快照含矩阵证据，正常、错地址、错总线分别为 100、75、10。294 件原始导出缺少额外的矩阵说明时，地址核验为 `unknown`。 |
 | 嘉立创专业版 4.1.105 实机修复 | R2-DNP 从 75 恢复至 100，仅变更隔离副本的 `Schematic1.evar`，网表不变，BOM 只增加 R2。换料后重用旧计划会在写前被拒绝。 |
+| 本机桥接与公开 28 板基准 | `pcb-doctor serve` 强制回环 Host/Origin/有限浮点/并发上限，且 `--project-root` 不允许配 `--allow-no-token`；外部 9 仓库 28 块 `.eprj3`/`.epcb2` 中 27 块成功离线解析（含 H610 1060 器件、X86-PC 1066 器件，`padInstances` 与 `padCenters` 不一致及物理网络冲突均 `0`），详见 [external-boards-benchmark.md](evidence/external-boards-benchmark.md)。 |
 
 [发单回归测试](../tests/test_release_gate.py)、[板框与孔位测试](../tests/test_gerber_geometry.py) 和 [多入口对照](../tests/test_entrypoint_parity.py) 仅使用仓库样例和合成数据。扩展采用 Node 模拟宿主，未覆盖 GUI 导入。软件核验不代替实际投板、上电或固件烧录。
 
@@ -64,12 +65,12 @@ python3 -B -m unittest discover -s tests -v
 ```sh
 work=$(mktemp -d)
 python3 -m build --outdir "$work"
-python3 -B easyeda-extension/build_eext.py --out "$work/pcb-doctor-ext-0.6.2.eext"
-tar -xzf "$work/pcb_doctor-0.6.2.tar.gz" -C "$work"
-(cd "$work/pcb_doctor-0.6.2" && python3 -B -m unittest discover -s tests -v)
+python3 -B easyeda-extension/build_eext.py --out "$work/pcb-doctor-ext-0.7.0.eext"
+tar -xzf "$work/pcb_doctor-0.7.0.tar.gz" -C "$work"
+(cd "$work/pcb_doctor-0.7.0" && python3 -B -m unittest discover -s tests -v)
 python3 -m venv "$work/installed"
 "$work/installed/bin/python" -m pip install --no-index --no-deps "$work"/*.whl
-(cd "$work" && installed/bin/pcb-doctor audit pcb_doctor-0.6.2/examples/demo-board/basis.json)
+(cd "$work" && installed/bin/pcb-doctor audit pcb_doctor-0.7.0/examples/demo-board/basis.json)
 ```
 
 [CI 配置](../.github/workflows/ci.yml) 要求 Linux Python 3.12 将源码包解压后运行的测试与仓库发现数量比对，并检查零跳过。wheel 仅包含运行时代码和取证脚本。源码包另含测试、示例、扩展工程、Skill 与文档。

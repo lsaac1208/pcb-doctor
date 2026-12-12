@@ -254,7 +254,7 @@ class ExtensionAndPackagingTests(unittest.TestCase):
         data = parse_toml(PYPROJECT.read_text(encoding="utf-8"))
         project = data["project"]
         self.assertEqual(project["name"], "pcb-doctor")
-        self.assertEqual(project["version"], "0.6.2")
+        self.assertEqual(project["version"], "0.7.0")
         self.assertEqual(project["requires-python"], ">=3.9")
         self.assertEqual(project["license"], "MIT")
         self.assertEqual(project["dependencies"], [])
@@ -309,7 +309,7 @@ class ExtensionAndPackagingTests(unittest.TestCase):
                 manifest = json.loads(archive.read("extension.json"))
                 source = archive.read("dist/index.js").decode("utf-8")
             self.assertEqual(manifest["name"], "pcb-doctor-ext")
-            self.assertEqual(manifest["version"], "0.6.2")
+            self.assertEqual(manifest["version"], "0.7.0")
             self.assertEqual(manifest["engines"]["eda"], ">=2.2.0")
             self.assertIn("orderCheck", register_fns(manifest))
             self.assertEqual(manifest["license"], "MIT")
@@ -387,7 +387,7 @@ global.eda = {
     process.exit(5);
   }
   const about = api.about();
-  if (about.indexOf('0.6.2') < 0 || about.indexOf('https://github.com/lsaac1208/pcb-doctor') < 0 || about.indexOf('#嘉立创EDA AI生态热身赛') < 0) {
+  if (about.indexOf('0.7.0') < 0 || about.indexOf('https://github.com/lsaac1208/pcb-doctor') < 0 || about.indexOf('#嘉立创EDA AI生态热身赛') < 0) {
     process.exit(6);
   }
   const exported = await api.exportSnapshot();
@@ -517,11 +517,20 @@ global.eda = {
   global.fetch = () => new Promise(() => {});
   const timedOut = await api.quickAudit({...fault, bridgeEnabled: true});
   assert.equal(timedOut.kernelSource, 'extension-offline-subset');
+  assert.equal(timedOut.bridgeFailed, true);
   assert(timedOut.bridgeError);
+  const cleanFailedBridge = await api.quickAudit({
+    netlist: {version: '2.0.0', components: {}},
+    basisBom: 'Designator,Value,Footprint,Supplier Part,Quantity\n',
+    bridgeEnabled: true,
+    bridgeTimeoutMs: 50
+  });
+  assert.equal(cleanFailedBridge.bridgeFailed, true);
+  assert.equal(cleanFailedBridge.status, 'unknown');
 })().catch(error => { console.error(error); process.exit(1); });
 """
         proc = subprocess.run(["node", "-e", script, str(EXTENSION / "dist/index.js"), str(FAULT)],
-                              cwd=ROOT, capture_output=True, encoding="utf-8", timeout=6)
+                              cwd=ROOT, capture_output=True, encoding="utf-8", timeout=15)
         self.assertEqual(proc.returncode, 0, proc.stderr)
 
     def test_node_check_order_mixup_demo_board(self):

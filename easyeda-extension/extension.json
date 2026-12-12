@@ -3,7 +3,7 @@
   "uuid": "8b6c94d0e7f14a2b9c3d5e6f1024a5b6",
   "displayName": "PCB Doctor 投板体检门禁",
   "description": "连接本机 pcb-doctor serve 运行 9 类原理图规则，核对发单 BOM 与 CPL，查看离线报告并定位阻断位号。未连接时仅做扩展子集检查，可导出快照供 CLI / MCP 复验。",
-  "version": "0.6.2",
+  "version": "0.7.0",
   "publisher": "lsaac1208",
   "engines": {
     "eda": ">=2.2.0"
