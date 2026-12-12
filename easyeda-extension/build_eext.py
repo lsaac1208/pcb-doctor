@@ -35,6 +35,21 @@ ZIP_TIME = (2026, 12, 4, 0, 0, 0)
 PACK_FILES = ("extension.json", "README.md", "dist/index.js", "images/logo.png")
 
 
+# openIFrame loads a package entry. Keep dynamic HTML in memory and isolated
+# from the extension API with a sandboxed, opaque-origin child frame.
+REPORT_VIEWER = """<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><title>PCB Doctor · 离线报告</title>
+<style>body{margin:0}iframe{border:0;width:100vw;height:100vh;display:block}</style>
+<body><iframe title="PCB Doctor" sandbox="allow-scripts"></iframe>
+<script>
+eda.sys_MessageBus.subscribeOnce('pcb-doctor:report', function (html) {
+  document.querySelector('iframe').srcdoc = html;
+});
+eda.sys_MessageBus.publish('pcb-doctor:ready', true);
+</script></body></html>
+"""
+
+
 def _fail(message):
     return message
 
@@ -186,6 +201,7 @@ def pack(root, destination):
     with zipfile.ZipFile(destination, "w") as archive:
         for name in directories:
             archive.writestr(_zip_info(name, directory=True), b"")
+        archive.writestr(_zip_info("report.html"), REPORT_VIEWER.encode("utf-8"))
         for name in PACK_FILES:
             payload = (root / name).read_bytes()
             archive.writestr(_zip_info(name), payload)

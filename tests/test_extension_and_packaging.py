@@ -300,6 +300,9 @@ class ExtensionAndPackagingTests(unittest.TestCase):
                 names = set(archive.namelist())
                 self.assertIn("extension.json", names)
                 self.assertIn("dist/index.js", names)
+                viewer = archive.read("report.html").decode("utf-8")
+                self.assertIn('sandbox="allow-scripts"', viewer)
+                self.assertIn("pcb-doctor:report", viewer)
                 self.assertIn("images/logo.png", names)
                 png = archive.read("images/logo.png")
                 self.assertTrue(png.startswith(PNG_MAGIC))
@@ -441,6 +444,85 @@ global.eda = {
         self.assertEqual(payload["ok"], "pass")
         self.assertEqual(payload["bad"], "fail")
         self.assertIn("R2", payload["blocked"])
+
+    @unittest.skipUnless(shutil.which("node"), "Node is required for the extension")
+    def test_host_bridge_config_highlight_and_offline_fallback(self):
+        script = r"""
+const assert = require('assert').strict;
+const api = require(process.argv[1]);
+const fault = require(process.argv[2]);
+const dialogs = [], selections = [], requests = [];
+let ready, displayed, tokenPrompt;
+const storage = {pcbDoctorBridgeUrl: 'http://127.0.0.1:18765', pcbDoctorBridgeToken: 'desktop'};
+global.eda = {
+  sys_Storage: {getExtensionUserConfig: key => storage[key]},
+  sys_ClientUrl: {request: async (url, method, data, options) => {
+    requests.push({url, method, data, options});
+    return {ok: true, json: async () => ({
+      schema: 'pcb-doctor/report/v2', status: 'fail', healthScore: 75, orderVerified: false,
+      missingStages: ['gerber'], checks: [], blockingDesignators: ['R2'], htmlReport: '<p>test</p>'
+    })};
+  }},
+  sys_IFrame: {openIFrame: async path => { assert.equal(path, '/report.html'); ready(true); return true; }},
+  sys_MessageBus: {
+    subscribeOnce: (topic, fn) => { if (topic === 'pcb-doctor:ready') ready = fn; },
+    publish: (topic, html) => { if (topic === 'pcb-doctor:report') displayed = html; }
+  },
+  sys_Dialog: {
+    showInformationMessage: text => dialogs.push(text),
+    showInputDialog: (...args) => { tokenPrompt = args.pop(); }
+  },
+  pcb_PrimitiveComponent: {getAll: async () => [
+    {getState_Designator: () => 'R2', getState_PrimitiveId: () => 'pcb-2'},
+    {designator: 'R1', primitiveId: 'pcb-1'}
+  ]},
+  pcb_SelectControl: {doSelectPrimitives: async ids => selections.push(['pcb', ids])},
+  sch_SelectControl: {doSelectPrimitives: async ids => selections.push(['sch', ids])},
+  dmt_Pcb: {getCurrentPcbInfo: async () => ({uuid: 'active'})}
+};
+(async () => {
+  const connected = await api.quickAudit(fault);
+  assert.equal(connected.highlightTarget, 'pcb');
+  assert.deepEqual(selections.pop(), ['pcb', ['pcb-2']]);
+  assert.equal(displayed, '<p>test</p>');
+  const request = requests.pop();
+  assert.equal(request.method, 'POST');
+  assert.equal(request.url, storage.pcbDoctorBridgeUrl + '/v1/audit');
+  assert.equal(request.options.headers.Authorization, 'Bearer desktop');
+  assert.equal(request.options.redirect, 'error');
+  assert(!request.data.includes('desktop'));
+  assert(dialogs.pop().includes('本机 Python'));
+  api.about();
+  tokenPrompt('session-secret');
+  eda.dmt_Pcb.getCurrentPcbInfo = async () => null;
+  const sch = await api.quickAudit({evidence: fault});
+  assert.equal(sch.highlightTarget, 'sch');
+  assert.equal(selections.pop()[0], 'sch');
+  assert.equal(requests.pop().options.headers.Authorization, 'Bearer session-secret');
+  const bad = await api.quickAudit({...fault, bridgeUrl: 'http://localhost.evil:18765'});
+  assert.equal(requests.length, 0);
+  eda.sys_ClientUrl.request = async () => { throw new Error('offline'); };
+  const offline = await api.quickAudit(fault);
+  const order = await api.orderCheck({evidence: fault, orderBom: 'bad', cplText: 'bad'});
+  for (const report of [bad, offline, order]) {
+    assert.equal(report.kernelSource, 'extension-offline-subset');
+    assert.equal(report.orderVerified, false);
+    assert.equal(report.partialRules, true);
+    assert(report.warning.includes('pre-order --require-full'));
+    const text = dialogs.pop();
+    assert(text.includes('pcb-doctor serve') && text.includes('PCB / Gerber'));
+  }
+  delete global.eda;
+  assert.equal((await api.selectBlocking(offline)).highlightTarget, 'none-api-unavailable');
+  global.fetch = () => new Promise(() => {});
+  const timedOut = await api.quickAudit({...fault, bridgeEnabled: true});
+  assert.equal(timedOut.kernelSource, 'extension-offline-subset');
+  assert(timedOut.bridgeError);
+})().catch(error => { console.error(error); process.exit(1); });
+"""
+        proc = subprocess.run(["node", "-e", script, str(EXTENSION / "dist/index.js"), str(FAULT)],
+                              cwd=ROOT, capture_output=True, encoding="utf-8", timeout=6)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
 
     def test_node_check_order_mixup_demo_board(self):
         node = shutil.which("node")

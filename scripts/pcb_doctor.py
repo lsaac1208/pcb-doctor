@@ -548,6 +548,14 @@ def main():
     fw_eeda.add_argument("--html-out", type=Path, help="可选：同步输出离线单页 HTML 报告")
 
     commands.add_parser("mcp", help="启动零依赖 stdio MCP Server（JSON-RPC 2.0）")
+    bridge = commands.add_parser("serve", help="为嘉立创扩展启动只读本机 HTTP 桥接服务")
+    bridge.add_argument("--host", default="127.0.0.1", help="仅限 127.0.0.1 或 ::1")
+    bridge.add_argument("--port", type=int, default=18765)
+    auth = bridge.add_mutually_exclusive_group()
+    auth.add_argument("--token", help="指定访问令牌，默认随机生成")
+    auth.add_argument("--allow-no-token", action="store_true", help="允许本机无令牌请求，限可信桌面环境")
+    bridge.add_argument("--project-root", type=Path, help="允许只读核对该目录下的 .eprj3 工程，默认关闭")
+
     demo = commands.add_parser("demo", help="零参数演示 Basis 设计错配 R2-DNP 发单 BOM，并对照健康 BOM")
     demo.add_argument("--html-out", type=Path, help="可选：把混包总检 HTML 写到 examples/ 与源工程之外")
     demo.add_argument("--text", action="store_true", help="终端打印中文摘要；默认输出 JSON")
@@ -559,6 +567,11 @@ def main():
         return mcp_main()
 
     try:
+        if args.command == "serve":
+            from pcb_doctor.local_bridge import serve
+
+            return serve(host=args.host, port=args.port, token=args.token,
+                         allow_no_token=args.allow_no_token, project_root=args.project_root)
         if args.command == "collect":
             result = collect(args.project, args.schematic, args.variant, args.eda_cli,
                              cpl_out=args.cpl_out, pcb_name=args.pcb)

@@ -6,8 +6,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from threading import Thread
 import unittest
 
+from pcb_doctor.local_bridge import LocalBridgeServer
 from pcb_doctor.mcp_server import handle_message
 from pcb_doctor.rules import audit
 from scripts.pcb_doctor import check
@@ -63,6 +65,25 @@ def cc_cases():
         source["variant"] = {"text": "Open", "value": "open"}
         source["effectiveBom"] = source["effectiveBom"].rstrip().rsplit("\n", 1)[0] + "\n"
         yield f"open-{dest}", source, "pass"
+
+
+def all_rules_board():
+    """Add the badge SPI pair, an open I²C bus, a reset fault and a crystal to the demo."""
+    source = basis()
+    badge = parts(json.loads((ROOT / "examples/badge-firmware/badge-snapshot.json").read_text(encoding="utf-8")))
+    mcu = badge["U1"]
+    mcu["props"]["Designator"] = "U6"
+    reset = next(pin for pin in mcu["pinInfoMap"].values() if pin["name"] == "NRST")
+    reset["net"] = "GND"
+    mcu["pinInfoMap"]["extra"] = {"number": "49", "name": "SDA", "net": "SDA"}
+    source["netlist"]["components"].update(U6=mcu, U5=badge["U5"])
+    for key in ("basisBom", "effectiveBom"):
+        source[key] = source[key].rstrip() + (
+            "\n13\t1\tMCU\tU6\tLQFP-48(7x7)\t\tCH32V203C8T6\tWCH\tC3001172\tLCSC"
+            "\n14\t1\tIMU\tU5\tLGA-14(2.5x3)\t\tLSM6DS3TR-C\tST\tC967633\tLCSC\n"
+        )
+    add_bridge(source, "X1", "OSC_IN", "OSC_OUT")
+    return source
 
 
 class EntrypointTests(unittest.TestCase):
@@ -128,3 +149,75 @@ class EntrypointTests(unittest.TestCase):
                     self.assertEqual(proc.returncode, {"pass": 0, "fail": 1, "unknown": 2}[expected])
                     self.assertEqual((cli["status"], ext["status"]), (expected, expected))
                     self.assertFalse(ext["orderVerified"] or cli["orderVerified"])
+
+    @unittest.skipUnless(shutil.which("node"), "Node is required for the extension")
+    def test_live_bridge_matches_cli_across_all_nine_rules(self):
+        script = """
+            const api = require(process.argv[1]), fs = require('fs');
+            const evidence = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+            const config = {bridgeUrl: process.argv[3], bridgeToken: process.argv[4]};
+            const dialogs = [], saved = [];
+            global.eda = {
+              sys_Dialog: {showConfirmationMessage: (text, title, ok, cancel, done) => {
+                dialogs.push(text); done(true);
+              }},
+              sys_FileSystem: {saveFile: async (file, name) => saved.push([name, await file.text()])}
+            };
+            (async () => {
+              const audit = await api.quickAudit({...config, evidence});
+              global.__pcbDoctorBridgeUrl = config.bridgeUrl;
+              global.__pcbDoctorBridgeToken = config.bridgeToken;
+              const order = await api.orderCheck({...evidence, orderBom: fs.readFileSync(process.argv[5]),
+                cplText: fs.readFileSync(process.argv[6]), requireFull: true});
+              const results = [audit, order];
+              results.forEach((item, i) => {
+                if (item.kernelSource !== 'python-local-bridge' || item.partialRules !== false ||
+                    !Array.isArray(item.rootCauses) || !item.htmlReport.startsWith('<!DOCTYPE html>') ||
+                    !dialogs[i].includes('本机 Python') || !dialogs[i].includes('9 类全规则') ||
+                    saved[i][0] !== 'pcb-doctor-report.html' || saved[i][1] !== item.htmlReport)
+                  throw new Error(JSON.stringify(item));
+              });
+              if (!dialogs[1].includes('orderVerified: false')) throw new Error(dialogs[1]);
+              console.log(JSON.stringify(results));
+            })().catch(e => {console.error(e); process.exit(1);});
+        """
+        bom = str(DEMO / "bom-basis.csv")
+        cpl = str(DEMO / "cpl-basis-utf16.csv")
+        with tempfile.TemporaryDirectory() as folder, LocalBridgeServer(port=0) as server:
+            path = Path(folder) / "evidence.json"
+            path.write_text(json.dumps(all_rules_board()), encoding="utf-8")
+            thread = Thread(target=server.serve_forever, args=(0.02,))
+            thread.start()
+            try:
+                proc = subprocess.run(["node", "-e", script, str(JS), str(path), server.url, server.token, bom, cpl],
+                                      cwd=ROOT, capture_output=True, encoding="utf-8", timeout=15)
+                self.assertEqual(proc.returncode, 0, proc.stderr[:1000])
+                reports = json.loads(proc.stdout)
+            finally:
+                server.shutdown()
+                thread.join(5)
+            rules = {"R-USBC-CC", "R-PWR-DECOUP", "R-BOM-SYNC", "R-EVAR-DIFF", "R-BUS-MODE",
+                     "R-I2C-PULLUP", "R-XTAL-LOAD", "R-MCU-RESET", "R-LED-LIMIT"}
+            for command, extra, report in (
+                ("audit", [], reports[0]),
+                ("pre-order", ["--bom", bom, "--cpl", cpl, "--require-full"], reports[1]),
+            ):
+                with self.subTest(command=command):
+                    proc = subprocess.run([sys.executable, "-B", "-m", "pcb_doctor", command, str(path), *extra],
+                                          cwd=ROOT, capture_output=True, encoding="utf-8", timeout=15)
+                    cli = json.loads(proc.stdout)
+                    self.assertEqual(report["exitCode"], proc.returncode)
+                    self.assertEqual(report["checks"], cli["checks"])
+                    self.assertTrue(rules.issubset({check["ruleId"] for check in report["checks"]}))
+                    # CLI exposes blocking references through each failed check's target.
+                    expected = {
+                        "status": cli["status"], "healthScore": cli["healthScore"],
+                        "orderVerified": cli.get("orderVerified", False),
+                        "blockingDesignators": sorted({item["target"]["designator"] for item in cli["checks"]
+                                                      if item["status"] == "fail" and item["target"].get("designator")}),
+                    }
+                    self.assertIn("U6", expected["blockingDesignators"])
+                    self.assertEqual(json.dumps({k: report[k] for k in expected}), json.dumps(expected))
+                    if command == "pre-order":
+                        self.assertEqual(report["missingStages"], cli["missingStages"])
+                        self.assertEqual(report["rootCauses"], cli["rootCauses"])

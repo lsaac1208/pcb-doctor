@@ -4,9 +4,8 @@
  * UMD/CommonJS, no bundler. EasyEDA Pro reads `edaEsbuildExportName`.
  * Node can `require()` this file and call `quickCheck(evidence)`.
  *
- * The in-editor quick audit inspects the current schematic netlist and the
- * default assembly BOM only. Variant `.evar` diffs and isolated repair stay
- * on the exported snapshot plus the CLI / MCP.
+ * Host actions delegate to the opt-in local Python kernel. The pure JS
+ * helpers remain available as a clearly marked offline subset.
  */
 (function (root, factory) {
   var api = factory();
@@ -26,6 +25,9 @@
   var TOPIC = '#嘉立创EDA AI生态热身赛';
   var RD_OHMS = 5100;
   var SCOPE_NOTE = '界面内快速体检检查当前有效导出状态（原理图 .enet 与默认装配 BOM）。变体 .evar 深度交叉与隔离修复请使用导出快照 + CLI/MCP。';
+  var DEFAULT_BRIDGE = 'http://127.0.0.1:18765';
+  var sessionBridge;
+  var OFFLINE_WARNING = '内核来源：扩展离线子集 · 订单未核验。请启动 pcb-doctor serve 并在「关于」中连接，或运行 CLI pre-order --require-full 补查其余至少 6 类规则及 PCB / Gerber 绑定。';
   var POWER_PIN = /^(?:V_?(?:DD[A-Z0-9_]*|CC[A-Z0-9_]*|IN[0-9]*|BUS|BAT)|\+?\d+(?:V\d+|(?:\.\d+)?V))$/;
   var GROUND_PIN = /^(?:[ADP]?GND|VSS[A-Z0-9]*)(?:[0-9]+)?$/;
   var BOM_FIELDS = ['Value', 'Footprint', 'Manufacturer Part', 'Supplier Part'];
@@ -631,22 +633,38 @@
     return status;
   }
 
+  function sourceNote(report) {
+    if (report.kernelSource !== 'python-local-bridge') {
+      return OFFLINE_WARNING + (report.bridgeError ? '\n' + report.bridgeError : '');
+    }
+    var note = '内核来源：本机 Python (pcb-doctor serve) · 已运行 9 类全规则';
+    if (report.stages) {
+      note += '\norderVerified: ' + report.orderVerified + (report.orderVerified ? '（整单已核验）' : '（整单未核验）');
+      if (report.missingStages.length) note += '\n缺少阶段：' + report.missingStages.join('、');
+      if (!report.orderVerified) note += '\n请用 CLI pre-order --require-full 复核整单。';
+    }
+    return note;
+  }
+
   function formatReport(report) {
     var lines = [
-      'PCB Doctor 快速体检 v' + VERSION,
+      'PCB Doctor ' + (report.stages ? '发单核对' : '快速体检') + ' v' + VERSION,
+      sourceNote(report),
       '结论：' + statusLabel(report.status),
       '健康度：' + report.healthScore,
       '阻断位号：' + (report.blockingDesignators.length ? report.blockingDesignators.join('、') : '无'),
       ''
     ];
-    var checks = report.checks || [];
-    for (var i = 0; i < checks.length; i++) {
+    if (report.message) lines.push(report.message);
+    var checks = (report.checks || []).filter(function (item) { return item.status !== 'pass'; });
+    if (checks.length > 6) lines.push('以下列出前 6 项，共 ' + checks.length + ' 项需复核。');
+    for (var i = 0; i < Math.min(6, checks.length); i++) {
       var item = checks[i];
       lines.push('[' + statusLabel(item.status) + '] ' + item.title + ' — ' + item.message);
     }
     lines.push('');
     lines.push(report.scopeNote || SCOPE_NOTE);
-    lines.push('复验命令：python3 -m pcb_doctor audit <snapshot.json>');
+    if (!report.stages) lines.push('复验命令：python3 -m pcb_doctor audit <snapshot.json>');
     lines.push('开源：' + HOMEPAGE);
     lines.push(TOPIC);
     return lines.join('\n');
@@ -668,47 +686,234 @@
     return file.text();
   }
 
-  async function quickAudit() {
+  async function resolveBridgeConfig(input) {
+    input = input || {};
+    if (input.bridgeEnabled === false) return null;
+    var scope = typeof globalThis === 'undefined' ? {} : globalThis;
+    var url = input.bridgeUrl || scope.__pcbDoctorBridgeUrl;
+    var token = input.bridgeToken || ((!input.bridgeUrl || url === scope.__pcbDoctorBridgeUrl)
+      && scope.__pcbDoctorBridgeToken);
+    if (!url && !token && !input.bridgeEnabled && !scope.__pcbDoctorBridgeEnabled) {
+      if (sessionBridge !== undefined) return sessionBridge;
+      var api = hostEda();
+      var storage = api && api.sys_Storage;
+      if (!storage || typeof storage.getExtensionUserConfig !== 'function') return null;
+      var stored = await storage.getExtensionUserConfig('pcbDoctorBridgeUrl');
+      if (!stored) return null;
+      url = stored;
+      token = await storage.getExtensionUserConfig('pcbDoctorBridgeToken');
+    }
+    url = asText(url || DEFAULT_BRIDGE).replace(/\/$/, '');
+    if (!/^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]{1,5})?$/.test(url)) {
+      throw new Error('只允许本机回环地址。');
+    }
+    return { url: url, token: token || '' };
+  }
+
+  async function postToBridge(config, path, payload) {
     var api = hostEda();
-    if (!api || !api.sch_ManufactureData) {
-      var offline = '当前不在嘉立创 EDA 扩展宿主内，无法读取原理图网表。';
-      showInformation(offline + '\n' + SCOPE_NOTE, 'PCB Doctor 快速体检');
-      return { status: 'unknown', message: offline, scopeNote: SCOPE_NOTE };
+    var headers = { 'Content-Type': 'application/json' };
+    if (config.token) headers.Authorization = 'Bearer ' + config.token;
+    var controller = typeof AbortController === 'function' ? new AbortController() : null;
+    var options = { headers: headers, redirect: 'error', credentials: 'omit' };
+    var body = JSON.stringify(payload);
+    var timer;
+    async function request() {
+      var response;
+      if (api && api.sys_ClientUrl && typeof api.sys_ClientUrl.request === 'function') {
+        response = await api.sys_ClientUrl.request(config.url + path, 'POST', body, options);
+      } else {
+        if (controller) options.signal = controller.signal;
+        options.method = 'POST';
+        options.body = body;
+        response = await fetch(config.url + path, options);
+      }
+      if (!response.ok) {
+        throw new Error('HTTP ' + response.status);
+      }
+      var report = await response.json();
+      if (!report || report.schema !== 'pcb-doctor/report/v2' ||
+          ['pass', 'fail', 'unknown'].indexOf(report.status) < 0 ||
+          !Array.isArray(report.checks) || !Array.isArray(report.blockingDesignators) ||
+          !Array.isArray(report.missingStages) || typeof report.orderVerified !== 'boolean' ||
+          (path === '/v1/pre-order' && !report.stages)) throw new Error('Invalid report');
+      return report;
     }
     try {
-      var manufacturing = api.sch_ManufactureData;
-      var netlistFile = await manufacturing.getNetlistFile('schematic', 'JLCEDA');
-      var bomFile = await manufacturing.getBomFile('assembly', 'csv');
-      var netlist = JSON.parse(await readFileText(netlistFile, '原理图网表'));
-      var bom = await readFileText(bomFile, '默认装配 BOM');
-      var report = quickCheck({
-        schema: SCHEMA,
-        netlist: netlist,
-        basisBom: bom,
-        effectiveBom: bom,
-        bomSource: 'easyeda-extension-current-export'
+      var timeout = new Promise(function (_, reject) {
+        timer = setTimeout(function () {
+          if (controller) controller.abort();
+          reject(new Error('Timeout'));
+        }, 1500);
       });
-      showInformation(formatReport(report), 'PCB Doctor 一键首板快速体检');
-      await selectBlocking(report);
-      return report;
-    } catch (error) {
-      var message = error && error.message ? error.message : String(error);
-      showInformation(message + '\n' + SCOPE_NOTE, 'PCB Doctor 快速体检');
-      return { status: 'unknown', message: message, scopeNote: SCOPE_NOTE };
+      return await Promise.race([request(), timeout]);
+    } finally {
+      clearTimeout(timer);
     }
   }
 
-  async function selectBlocking(report) {
-    var ids = report && report.blockingPrimitiveIds || [];
-    if (!ids.length) return { selected: false, reason: 'none' };
-    var api = hostEda();
-    var select = api && api.sch_SelectControl && api.sch_SelectControl.doSelectPrimitives;
-    if (typeof select !== 'function') return { selected: false, reason: 'api-missing' };
+  function upload(value) {
+    var bytes = asBytes(value);
+    if (!bytes) return value;
+    if (typeof Buffer !== 'undefined') return { base64: Buffer.from(bytes).toString('base64') };
+    var binary = '';
+    for (var i = 0; i < bytes.length; i += 8192) {
+      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+    }
+    return { base64: btoa(binary) };
+  }
+
+  async function tryPythonBridge(input, evidence, order) {
     try {
-      var ok = await select.call(api.sch_SelectControl, ids);
-      return { selected: ok !== false, reason: 'called' };
+      var config = await resolveBridgeConfig(input);
+      if (!config) return {};
+      var payload = { evidence: evidence, connector: input.connector, ground: input.ground,
+        includeHtml: input.includeHtml !== false };
+      if (order) {
+        payload.orderBom = upload(order.orderBom);
+        payload.cplText = upload(order.cplText);
+        payload.referenceCpl = upload(input.referenceCpl);
+        payload.compareVariants = input.compareVariants;
+        payload.intent = input.intent;
+        payload.requireFull = input.requireFull;
+        payload.projectPath = input.projectPath;
+      }
+      var report = await postToBridge(config, order ? '/v1/pre-order' : '/v1/audit', payload);
+      report.kernelSource = 'python-local-bridge';
+      report.partialRules = false;
+      report.blockingPrimitiveIds = lookupPrimitiveIds(evidence.netlist, report.blockingDesignators);
+      return { report: report };
     } catch (error) {
-      return { selected: false, reason: error && error.message ? error.message : String(error) };
+      return { error: /^HTTP [0-9]+$/.test(error.message)
+        ? '本机服务拒绝请求（' + error.message + '），请检查令牌及输入。'
+        : '无法连接本机服务，请检查地址、服务和扩展外部交互权限。' };
+    }
+  }
+
+  function offlineReport(report, error) {
+    report.kernelSource = 'extension-offline-subset';
+    report.orderVerified = false;
+    report.partialRules = true;
+    report.warning = OFFLINE_WARNING;
+    if (error) report.bridgeError = error;
+    return report;
+  }
+
+  async function openReport(api, html) {
+    var bus = api && api.sys_MessageBus;
+    if (!bus || typeof bus.subscribeOnce !== 'function' || typeof bus.publish !== 'function' ||
+        !api.sys_IFrame || typeof api.sys_IFrame.openIFrame !== 'function') return false;
+    var timer;
+    try {
+      var ready = new Promise(function (resolve) {
+        bus.subscribeOnce('pcb-doctor:ready', resolve);
+        timer = setTimeout(function () { resolve(false); }, 1500);
+      });
+      if (!await api.sys_IFrame.openIFrame('/report.html', 960, 700) || !await ready) return false;
+      bus.publish('pcb-doctor:report', html);
+      return true;
+    } catch (error) {
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function present(report, title) {
+    var selection = await selectBlocking(report);
+    report.highlightTarget = selection.highlightTarget;
+    var summary = report.classification ? formatMixup(report) : formatReport(report);
+    if (!selection.selected && report.blockingDesignators.length) summary += '\n当前画布无法高亮，请按阻断位号定位。';
+    var api = hostEda();
+    if (report.htmlReport && await openReport(api, report.htmlReport)) {
+      showInformation(summary, title);
+    } else if (report.htmlReport && api && api.sys_FileSystem && typeof api.sys_FileSystem.saveFile === 'function' &&
+        api.sys_Dialog && typeof api.sys_Dialog.showConfirmationMessage === 'function') {
+      var name = 'pcb-doctor-report.html';
+      if (await askConfirm(summary + '\n是否保存完整离线报告？', title, '保存 HTML', '关闭')) {
+        try {
+          await saveNamedFile(makeFile(name, report.htmlReport, 'text/html'), name);
+        } catch (error) {
+          showInformation('报告保存失败。\n' + summary, title);
+        }
+      }
+    } else {
+      showInformation(summary, title);
+    }
+    return report;
+  }
+
+  async function currentEvidence(input, includeVariants) {
+    if (input.evidence) return input.evidence;
+    if (input.netlist || input.basisBom || input.effectiveBom) {
+      // Keep transport settings and order files out of the evidence snapshot.
+      var snapshot = {};
+      ['schema', 'project', 'schematic', 'edaVersion', 'variant', 'netlist', 'basisBom',
+       'effectiveBom', 'omittedRefs', 'bomSource', 'schematicSha256'].forEach(function (field) {
+        if (input[field] !== undefined) snapshot[field] = input[field];
+      });
+      return snapshot;
+    }
+    var api = hostEda();
+    if (!api || !api.sch_ManufactureData) throw new Error('当前宿主无法读取原理图网表。');
+    var manufacturing = api.sch_ManufactureData;
+    var netlistFile = await manufacturing.getNetlistFile('schematic', 'JLCEDA');
+    var bomFile = await manufacturing.getBomFile('assembly', 'csv');
+    var meta = await readProjectMeta();
+    meta.netlist = JSON.parse(await readFileText(netlistFile, '原理图网表'));
+    meta.basisBom = await readFileText(bomFile, '默认装配 BOM');
+    try {
+      if (api.sys_Environment && typeof api.sys_Environment.getEditorCurrentVersion === 'function') {
+        meta.edaVersion = await api.sys_Environment.getEditorCurrentVersion();
+      }
+    } catch (error) { /* 版本号缺失不影响网表检查。 */ }
+    if (includeVariants && typeof manufacturing.getAssemblyVariantsConfigs === 'function') {
+      meta.variants = await manufacturing.getAssemblyVariantsConfigs();
+    }
+    return buildSnapshot(meta);
+  }
+
+  async function quickAudit(input) {
+    input = input || {};
+    var report;
+    try {
+      var evidence = await currentEvidence(input);
+      var result = await tryPythonBridge(input, evidence);
+      report = result.report || offlineReport(quickCheck(evidence, input), result.error);
+    } catch (error) {
+      report = offlineReport(summarize([], asText(error.message || error)));
+    }
+    return present(report, 'PCB Doctor 一键首板快速体检');
+  }
+
+  async function selectBlocking(report) {
+    var api = hostEda();
+    var ids = report && report.blockingPrimitiveIds || [];
+    var refs = report && report.blockingDesignators || [];
+    var unavailable = { selected: false, highlightTarget: 'none-api-unavailable', reason: 'api-missing' };
+    if (!api || (!ids.length && !refs.length)) return unavailable;
+    var pcb = await pcbViewActive() || (!api.sch_SelectControl && !!api.pcb_SelectControl);
+    var control = pcb ? api.pcb_SelectControl : api.sch_SelectControl;
+    if (!control || typeof control.doSelectPrimitives !== 'function') return unavailable;
+    try {
+      // A PCB component and its schematic symbol may have different primitive IDs.
+      var components = api.pcb_PrimitiveComponent;
+      if (pcb && refs.length && components && typeof components.getAll === 'function') {
+        ids = [];
+        var all = await components.getAll();
+        for (var i = 0; i < all.length; i++) {
+          var part = all[i];
+          var ref = part.getState_Designator ? part.getState_Designator() : part.designator;
+          if (refs.indexOf(ref) < 0) continue;
+          var id = part.getState_PrimitiveId ? part.getState_PrimitiveId() : part.primitiveId;
+          if (id) ids.push(id);
+        }
+      }
+      if (!ids.length || await control.doSelectPrimitives(ids) === false) return unavailable;
+      return { selected: true, highlightTarget: pcb ? 'pcb' : 'sch', reason: 'called' };
+    } catch (error) {
+      unavailable.reason = asText(error.message || error);
+      return unavailable;
     }
   }
 
@@ -818,7 +1023,8 @@
       }
       try {
         var result = dialog.showConfirmationMessage(content, title, okLabel, cancelLabel, finish);
-        if (result && typeof result.then === 'function') result.then(finish, function () { finish(false); });
+        if (typeof result === 'boolean') finish(result);
+        else if (result && typeof result.then === 'function') result.then(finish, function () { finish(false); });
       } catch (error) {
         finish(false);
       }
@@ -853,29 +1059,7 @@
       return { status: 'unknown', message: offline };
     }
     try {
-      var manufacturing = api.sch_ManufactureData;
-      var netlistFile = await manufacturing.getNetlistFile('schematic', 'JLCEDA');
-      var bomFile = await manufacturing.getBomFile('assembly', 'csv');
-      var variants = typeof manufacturing.getAssemblyVariantsConfigs === 'function'
-        ? await manufacturing.getAssemblyVariantsConfigs()
-        : [];
-      var edaVersion = '';
-      if (api.sys_Environment && typeof api.sys_Environment.getEditorCurrentVersion === 'function') {
-        edaVersion = asText(await api.sys_Environment.getEditorCurrentVersion());
-      }
-      var meta = await readProjectMeta();
-      var bom = await readFileText(bomFile, '默认装配 BOM');
-      var snapshot = buildSnapshot({
-        edaVersion: edaVersion,
-        project: meta.project,
-        schematic: meta.schematic,
-        variants: variants,
-        netlist: JSON.parse(await readFileText(netlistFile, '原理图网表')),
-        basisBom: bom,
-        effectiveBom: bom,
-        omittedRefs: [],
-        bomSource: 'easyeda-extension-current-export'
-      });
+      var snapshot = await currentEvidence({}, true);
       var jsonName = 'pcb-doctor-snapshot.json';
       await saveNamedFile(makeFile(jsonName, JSON.stringify(snapshot, null, 2) + '\n', 'application/json'), jsonName);
       var saved = [jsonName];
@@ -919,7 +1103,17 @@
       'CLI：python3 -m pcb_doctor',
       'MCP：python3 -m pcb_doctor.mcp_server'
     ].join('\n');
-    showInformation(content, '关于 PCB Doctor');
+    var api = hostEda();
+    var dialog = api && api.sys_Dialog;
+    if (dialog && typeof dialog.showInputDialog === 'function') {
+      dialog.showInputDialog(content + '\n\n连接 ' + DEFAULT_BRIDGE + '，仅本次会话有效。\n粘贴 pcb-doctor serve 令牌，免令牌模式填 -，填 off 断开。',
+        '', '关于 PCB Doctor', 'password', '', {}, function (value) {
+          if (!value) return;
+          sessionBridge = value === 'off' ? null : { url: DEFAULT_BRIDGE, token: value === '-' ? '' : value };
+        });
+    } else {
+      showInformation(content, '关于 PCB Doctor');
+    }
     return content;
   }
 
@@ -1250,6 +1444,7 @@
   function formatMixup(report) {
     var lines = [
       'PCB Doctor 核对发单混包 v' + VERSION,
+      sourceNote(report),
       '归属：' + classificationLabel(report.classification),
       '结论：' + statusLabel(report.status),
       '阻断位号：' + (report.blockingDesignators && report.blockingDesignators.length
@@ -1299,62 +1494,32 @@
 
   async function orderCheck(input) {
     input = input || {};
+    var title = 'PCB Doctor 核对发单混包';
+    var order = { orderBom: input.orderBom, cplText: input.cplText != null ? input.cplText : input.cpl };
+    var report;
     try {
-      var payload = {
-        netlist: input.netlist,
-        basisBom: input.basisBom,
-        effectiveBom: input.effectiveBom,
-        orderBom: input.orderBom,
-        cplText: input.cplText != null ? input.cplText : input.cpl,
-        omittedRefs: input.omittedRefs
-      };
-      var defaultAssembly = false;
-      var needBom = payload.orderBom == null || payload.orderBom === '';
-      var needCpl = payload.cplText == null || payload.cplText === '';
-      if (needBom || needCpl) {
-        var api = hostEda();
-        if (api && api.sch_ManufactureData && (payload.effectiveBom == null || !payload.netlist)) {
-          try {
-            var manufacturing = api.sch_ManufactureData;
-            var netlistFile = await manufacturing.getNetlistFile('schematic', 'JLCEDA');
-            var bomFile = await manufacturing.getBomFile('assembly', 'csv');
-            var bom = await readFileText(bomFile, '默认装配 BOM');
-            payload.netlist = JSON.parse(await readFileText(netlistFile, '原理图网表'));
-            if (payload.basisBom == null) payload.basisBom = bom;
-            if (payload.effectiveBom == null) {
-              payload.effectiveBom = bom;
-              defaultAssembly = true;
-            }
-            if (!Array.isArray(payload.omittedRefs)) payload.omittedRefs = [];
-          } catch (error) { /* 画布证据缺失时仍引导选择文件或走 CLI。 */ }
-        }
-        if (needBom || needCpl) {
-          var hostFs = api && api.sys_FileSystem;
-          if (hostFs && typeof hostFs.openReadFileDialog === 'function') {
-            showInformation(
-              '请依次选择待下单的发单 BOM，以及贴片坐标 CPL。取消选择时，请导出快照后走 CLI / MCP。',
-              'PCB Doctor 核对发单混包'
-            );
-            if (needBom) payload.orderBom = await readPickedFile(await pickOrderFile(['csv', 'txt']));
-            if (needCpl) payload.cplText = await readPickedFile(await pickOrderFile(['csv', 'txt']));
-          }
+      var interactive = !input.evidence && !input.netlist;
+      var api = hostEda();
+      if (interactive && (!order.orderBom || !order.cplText) &&
+          api && api.sys_FileSystem && typeof api.sys_FileSystem.openReadFileDialog === 'function') {
+        showInformation('请选择待下单的发单 BOM 和贴片坐标 CPL。', title);
+        if (!order.orderBom) order.orderBom = await readPickedFile(await pickOrderFile(['csv', 'txt']));
+        if (!order.cplText) order.cplText = await readPickedFile(await pickOrderFile(['csv', 'txt']));
+      }
+      if (interactive && (!order.orderBom || !order.cplText)) {
+        report = offlineReport(mixupResult('unknown', 'unknown', orderGuide(), []));
+      } else {
+        var evidence = await currentEvidence(input);
+        var result = await tryPythonBridge(input, evidence, order);
+        report = result.report || offlineReport(checkOrderMixup(Object.assign({}, evidence, order)), result.error);
+        if (interactive) {
+          report.message = '本次以编辑器默认导出的 BOM 为基准，未确认所选变体。' + (report.message || '');
         }
       }
-      if (payload.orderBom == null || payload.orderBom === '' || payload.cplText == null || payload.cplText === '') {
-        var guide = orderGuide();
-        showInformation(guide, 'PCB Doctor 核对发单混包');
-        return mixupResult('unknown', 'unknown', guide, []);
-      }
-      var report = checkOrderMixup(payload);
-      if (defaultAssembly) report.message = '本次以编辑器默认导出的 BOM 为基准，未确认所选变体。' + report.message;
-      showInformation(formatMixup(report), 'PCB Doctor 核对发单混包');
-      if (report.blockingDesignators.length) await selectBlocking(report);
-      return report;
     } catch (error) {
-      var message = error && error.message ? error.message : String(error);
-      showInformation(message + '\n' + orderGuide(), 'PCB Doctor 核对发单混包');
-      return mixupResult('unknown', 'unknown', message, []);
+      report = offlineReport(mixupResult('unknown', 'unknown', asText(error.message || error), []));
     }
+    return present(report, title);
   }
 
   return {
