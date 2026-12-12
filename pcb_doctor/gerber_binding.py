@@ -6,19 +6,18 @@ a consistency witness, not a certification of routing or copper geometry.
 
 import json
 import math
-import re
 from collections import defaultdict
 
 from . import EvidenceError
 from .gerber_geometry import (
     MIL, TOLERANCE as _TOL_MM, compare_outline, compare_plated, coordinate_scale, layer_label,
+    parse_gerber, match_indices,
 )
 from .pack_check import ANGLE_TOLERANCE, _angle_delta
 from .pcb_sync import is_process_mark
 from .repair import unique_object
 
 _MM = {"mil": MIL, "mm": 1.0, "inch": 25.4}
-_FLASH = re.compile(rb"(?m)^(?:G0?1)?X([+-]?\d{1,12})Y([+-]?\d{1,12})D0?3\*\s*$")
 
 
 def _rows(table, required):
@@ -50,6 +49,7 @@ def _read_probe(doc):
     scale = _MM[doc["lengthUnit"]]
     components, nets, pads = {}, defaultdict(set), {"T": [], "B": []}
     instances = defaultdict(set)
+    contact_nets = {}
     for ref, side, x, y, angle in _rows(doc["components"], (
             "COMPONENT_NAME", "LAYER", "X_COORDINATE", "Y_COORDINATE", "ANGLE")):
         ref = _text(ref)
@@ -59,13 +59,17 @@ def _read_probe(doc):
     for name, x, y, side, kind, net in _rows(doc["pins"], (
             "PIN_NAME", "PIN_X", "PIN_Y", "LAYER", "PIN_TYPE", "NET_NAME")):
         name = _text(name)
-        nets[name].add(_text(net))
+        net = _text(net)
+        nets[name].add(net)
         if side not in pads or kind not in ("DIP", "SMD"):
             raise EvidenceError("飞针表焊盘面别或类型无法解释")
         position = (_number(x) * scale, _number(y) * scale)
         # EasyEDA may emit both probe contacts of a single plated hole as
         # identical rows. Keep separate pads sharing a number at different XY.
         layers = ("T", "B") if kind == "DIP" else (side,)
+        for layer in layers:
+            if contact_nets.setdefault((layer, position), net) != net:
+                raise EvidenceError("飞针表同一物理接点对应多个网络")
         instance = (position, layers)
         if instance not in instances[name]:
             instances[name].add(instance)
@@ -74,7 +78,38 @@ def _read_probe(doc):
     return components, nets, pads, instances
 
 
-def _board(probe, pcb):
+def _bind_centers(probe, pcb):
+    """Match each numbered pad separately, including repeated numbers and plated holes."""
+    conflicts, bound = set(), {}
+    for ref, item in pcb["components"].items():
+        for number, centers in item.get("padCenters", {}).items():
+            if number not in item["pads"]:
+                continue
+            key = f"{ref}_{number}"
+            instances = sorted(probe[3].get(key, ()))
+            known_layers = all(c.get("layerId") in (1, 2, 12) for c in centers)
+            expected, actual = [], []
+            for center in centers:
+                layer = center.get("layerId")
+                if layer in (1, 2) and item["layerType"] == "BOTTOM":
+                    layer = 3 - layer
+                expected.append((center["x"], center["y"], layer if known_layers else 0))
+            for position, layers in instances:
+                layer = {("T",): 1, ("B",): 2, ("T", "B"): 12}[layers]
+                actual.append((*position, layer if known_layers else 0))
+            matches = match_indices(expected, actual)
+            if len(matches) != len(expected) or len(matches) != len(actual):
+                conflicts.add(key)
+            for index, contact in matches.items():
+                position, layers = instances[contact]
+                for side in layers:
+                    bound[side, key, position] = expected[index][:2]
+    return conflicts, bound
+
+
+def _board(probe, pcb, center_conflicts=None):
+    if center_conflicts is None:
+        center_conflicts, _ = _bind_centers(probe, pcb)
     parts, nets, _, instances = probe
     if pcb["duplicateDesignators"]:
         raise EvidenceError("PCB 位号重复，无法唯一匹配飞针表")
@@ -112,8 +147,9 @@ def _board(probe, pcb):
                 matches = bool(found) and found.isdisjoint(live_nets)
                 for label in found:
                     unnamed[label].add(key)
-            if not matches or expected_count != actual_count:
+            if not matches or expected_count != actual_count or key in center_conflicts:
                 pins.append({"pin": key, "pcb": labels, "probe": sorted(found),
+                             "centerConflict": key in center_conflicts,
                              "expectedPads": expected_count, "actualPads": actual_count})
     for key in sorted(nets.keys() - expected_pins):
         pins.append({"pin": key, "pcb": None, "probe": sorted(nets[key])})
@@ -149,22 +185,13 @@ def _pin_holes(doc):
 
 def _flashes(data):
     scale = coordinate_scale(data)
-    grid = defaultdict(list)
-    for m in _FLASH.finditer(data):
-        x, y = int(m[1]) / scale, int(m[2]) / scale
-        grid[math.floor(x / _TOL_MM), math.floor(y / _TOL_MM)].append((x, y))
-    return grid
+    points = parse_gerber(data, collect_flashes=True, require_flash=True)
+    return [(x / scale, y / scale) for x, y in points]
 
 
-def _has_flash(grid, x, y):
-    ix, iy = math.floor(x / _TOL_MM), math.floor(y / _TOL_MM)
-    return any(max(abs(px - x), abs(py - y)) <= _TOL_MM + 1e-10
-               for a in range(ix - 1, ix + 2) for b in range(iy - 1, iy + 2)
-               for px, py in grid.get((a, b), ()))
-
-
-def _copper(probe, members):
+def _copper(probe, members, center_conflicts=(), bound=None):
     missing = []
+    bound = bound or {}
     count = 0
     for side, role, label in (("T", "top-cu", "TopLayer"), ("B", "bot-cu", "BottomLayer")):
         copper = [m for m in members if role in m["roles"]]
@@ -174,13 +201,20 @@ def _copper(probe, members):
         if layer_label(data) != label:
             raise EvidenceError("外层铜文件与图层标识不一致")
         flashes = _flashes(data)
-        for name, x, y in probe[2][side]:
-            count += 1
-            if not _has_flash(flashes, x, y):
+        contacts = sorted(probe[2][side])
+        count += len(contacts)
+        # Require the same flash to be within tolerance of both centers. Otherwise
+        # a shifted probe could double the permitted PCB-to-copper displacement.
+        expected = [(x, y, *bound.get((side, name, (x, y)), (x, y))) for name, x, y in contacts]
+        matches = match_indices(expected, [point + point for point in flashes])
+        for index, (name, x, y) in enumerate(contacts):
+            if index not in matches:
                 missing.append({"pin": name, "layer": side, "centerMm": [x, y]})
-    evidence = {"compared": count, "missing": len(missing), "examples": missing[:20]}
-    if missing:
-        return "fail", f"{len(missing)} 个飞针焊盘位置未找到对应外层铜 D03 闪光，请核查错版或特殊焊盘。", evidence
+    evidence = {"compared": count, "missing": len(missing), "examples": missing[:20],
+                "centerConflicts": sorted(center_conflicts)[:20]}
+    if missing or center_conflicts:
+        return "fail", (f"{len(missing)} 个飞针焊盘面缺少独立 D03 闪光，"
+                        f"{len(center_conflicts)} 个引脚与 PCB 焊盘中心或面别不符。"), evidence
     return "pass", f"{count} 个飞针焊盘面与外层铜 D03 闪光中心一致。未核验走线与完整铜形。", evidence
 
 
@@ -201,10 +235,11 @@ def probe_checks(members, pcb):
             raise EvidenceError("需要唯一的 FlyingProbeTesting.json 才能核实工程归属与焊盘位置")
         doc = json.loads(inputs[0]["data"], object_pairs_hook=unique_object)
         probe = _read_probe(doc)
+        conflicts, bound = _bind_centers(probe, pcb)
     except issues as exc:
         checks["GERBER-BOARD"] = ("unknown", f"无法核验 Gerber 与 PCB 的关联，{exc}。", {})
         return checks
-    checks["GERBER-BOARD"] = checked("飞针表与 PCB 的关联", lambda: _board(probe, pcb))
-    checks["GERBER-PADS"] = checked("外层铜焊盘位置", lambda: _copper(probe, members))
+    checks["GERBER-BOARD"] = checked("飞针表与 PCB 的关联", lambda: _board(probe, pcb, conflicts))
+    checks["GERBER-PADS"] = checked("外层铜焊盘位置", lambda: _copper(probe, members, conflicts, bound))
     checks["GERBER-PTH"] = checked("镀通孔", lambda: compare_plated(members, pcb, _pin_holes(doc)))
     return checks

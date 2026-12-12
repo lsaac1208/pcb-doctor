@@ -1,10 +1,11 @@
 """Native board and drill geometry controls independent of the original project files."""
+from itertools import permutations
 from pathlib import Path
 import unittest
 import zipfile
 
 from pcb_doctor import EvidenceError
-from pcb_doctor.gerber_geometry import compare_outline, compare_plated
+from pcb_doctor.gerber_geometry import _compare, compare_outline, compare_plated
 from pcb_doctor.pcb_sync import inspect_project_pcb
 from pcb_doctor.preorder import check_gerber_archive
 
@@ -44,6 +45,18 @@ def outline(data, pcb=PCB):
 
 
 class NativeGeometryTests(unittest.TestCase):
+    def test_overlapping_tolerance_windows_need_reassignment_in_any_order(self):
+        # First row is closer to A, but the second row can only use A.
+        expected = [(0, 0, 1, 1), (0.0001, -0.001, 1, 1)]
+        actual = [(0, 0, 1, 1), (0, 0.0008, 1, 1)]
+        for left in permutations(expected):
+            for right in permutations(actual):
+                result = _compare(left, right)
+                self.assertEqual((result["missing"], result["extra"]), (0, 0))
+                reversed_edges = [r[2:] + r[:2] for r in right]
+                self.assertEqual(_compare(left, reversed_edges, reversible=True)["missing"], 0)
+                self.assertEqual(_compare(left, [actual[1]] * 2)["missing"], 1)
+
     def test_reversed_cutout_and_reordered_contours(self):
         verdict, _, proof = outline(CUTOUT + ROUND_RECT)
         self.assertEqual((verdict, proof["expected"], proof["actual"]), ("pass", 12, 12))

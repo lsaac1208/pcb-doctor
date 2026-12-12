@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -101,6 +102,11 @@ def unique_object(items):
             raise EvidenceError(f"日志包含重复 JSON 字段 {key}")
         result[key] = value
     return result
+
+
+def read_json(path):
+    """Decode a JSON file before duplicate fields can be discarded."""
+    return json.loads(Path(path).read_text(encoding="utf-8-sig"), object_pairs_hook=unique_object)
 
 
 def log_documents(raw):
@@ -218,8 +224,16 @@ def plan_actions(plan, project, schematic):
             or plan["project"] != project.name or plan["schematic"] != schematic
             or not isinstance(plan["variant"], str) or not plan["variant"] or plan["variant"] == "basis"):
         raise EvidenceError("修复计划不可执行，或工程、原理图和目标变体与计划不符")
-    if not plan.get("variantId") or not plan.get("evidenceSha256") or "schematicSha256" not in plan:
+    variant_id = plan.get("variantId")
+    if (not isinstance(variant_id, str) or not variant_id.strip() or variant_id != variant_id.strip()
+            or variant_id == "basis" or "schematicSha256" not in plan):
         raise EvidenceError("计划未绑定原始证据和变体 ID，请重新取证并生成计划")
+    for field in ("evidenceSha256", "schematicSha256"):
+        value = plan.get(field)
+        if field == "schematicSha256" and value is None:
+            continue  # Offline snapshots can explicitly lack a native sheet digest.
+        if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
+            raise EvidenceError(f"计划的 {field} 必须是有效的 SHA-256 摘要")
     actions = plan["actions"]
     if not isinstance(actions, list) or not actions:
         raise EvidenceError("修复计划没有可执行动作")
@@ -309,13 +323,15 @@ def fix(project, plan, out, *, schematic=None, approve=False, verify=False,
         if out.exists() and (not out.is_dir() or any(out.iterdir())):
             raise EvidenceError("输出目录已存在且不是空目录")
 
+        if isinstance(plan, (str, Path)):
+            plan = read_json(plan)
         schematic = schematic or plan["schematic"]
         if Path(schematic).name != schematic or schematic in ("", ".", ".."):
             raise EvidenceError("原理图名称无效")
         actions = plan_actions(plan, project, schematic)
         original = project_digest(root)
         result["sourceSha256Before"] = original["sha256"]
-        index = json.loads(project.read_text(encoding="utf-8-sig"), object_pairs_hook=unique_object)
+        index = read_json(project)
         if index.get("format") != "folder":
             raise EvidenceError("当前修复仅支持目录格式的 .eprj3 工程")
         evar, schematic_id, page_id, refs = component_index(project, index, schematic)

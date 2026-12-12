@@ -1,6 +1,6 @@
 """Compare native EasyEDA board contours and plated holes in the original coordinate frame."""
 
-from collections import defaultdict
+from collections import defaultdict, deque
 import math
 import re
 
@@ -28,6 +28,120 @@ def coordinate_scale(data):
             or data.count(b"%MO") != 1 or data.count(b"%FS") != 1):
         raise EvidenceError("缺少支持的嘉立创专业版原始毫米坐标格式")
     return 10 ** int(fmt[2])
+
+
+_APERTURE = re.compile(rb"ADD(\d{2,6})([A-Za-z_.$][\w.$-]*)(?:,([+\-.\dX]+))?")
+_OPERATION = re.compile(rb"(?:G0?([123]))?(?:X([+-]?\d{1,12}))?(?:Y([+-]?\d{1,12}))?"
+                        rb"(?:I[+-]?\d{1,12}J[+-]?\d{1,12})?D0?([123])")
+
+
+def _commands(data):
+    """Keep extended commands (including multi-statement aperture macros) intact."""
+    i = 0
+    while i < len(data):
+        if data[i] in b" \t\r\n":
+            i += 1
+            continue
+        extended = data[i] == ord("%")
+        end = data.find(b"%" if extended else b"*", i + 1)
+        if end < 0 or (extended and data[end - 1] != ord("*")):
+            raise EvidenceError("Gerber 指令未结束")
+        yield extended, data[i + 1:end - 1] if extended else data[i:end]
+        i = end + 1
+
+
+def _aperture_id(match, macros):
+    identifier, shape, arguments = match.groups()
+    values = arguments.split(b"X") if arguments else []
+    if int(identifier) < 10 or any(not re.fullmatch(rb"[+-]?(?:\d+(?:\.\d*)?|\.\d+)", v) for v in values):
+        raise EvidenceError("Gerber 光圈编号或参数无效")
+    if shape not in macros:
+        dimensions = {b"C": 1, b"R": 2, b"O": 2, b"P": 2}.get(shape)
+        if (not dimensions or len(values) < dimensions
+                or any(not 0 < float(v) < math.inf for v in values[:dimensions])):
+            raise EvidenceError("Gerber 光圈类型或尺寸无效")
+    return int(identifier)
+
+
+def parse_gerber(data, *, collect_flashes=False, require_flash=False):
+    """Validate absolute, dark RS-274X in order. Return distinct D03 locations in file units."""
+    fmt = units = selected = region = drawn = flashed = ended = False
+    apertures, macros, flashes = set(), set(), set()
+    x = y = None
+    for extended, cmd in _commands(data):
+        if not extended and cmd.startswith(b"G04"):
+            continue
+        if ended:
+            raise EvidenceError("Gerber 结束标记后仍有活动指令")
+        if extended:
+            if cmd.startswith(b"AM"):
+                name, sep, body = cmd[2:].partition(b"*")
+                # KiCad emits primitive-0 text comments inside macro definitions.
+                primitives = [part.strip() for part in body.split(b"*") if not part.strip().startswith(b"0 ")]
+                if (not sep or not primitives or not re.fullmatch(rb"[A-Za-z_.$][\w.$-]*", name)
+                        or name in macros or name in (b"C", b"R", b"O", b"P")
+                        or any(not re.fullmatch(rb"[\d$.,xX=+\-/()\s]+", part) for part in primitives)):
+                    raise EvidenceError("Gerber 光圈宏无效或不受支持")
+                macros.add(name)
+                continue
+            if b"*" in cmd:
+                raise EvidenceError("Gerber 扩展指令含未支持的组合")
+            if not fmt and re.fullmatch(rb"FS[LT]?AX\d\dY\d\d", cmd):
+                fmt = True
+            elif not units and cmd in (b"MOMM", b"MOIN"):
+                units = True
+            elif cmd.startswith(b"ADD"):
+                match = _APERTURE.fullmatch(cmd)
+                if not match:
+                    raise EvidenceError("Gerber 光圈定义无效")
+                aperture = _aperture_id(match, macros)
+                if aperture in apertures:
+                    raise EvidenceError("Gerber 光圈重复定义")
+                apertures.add(aperture)
+            elif (cmd in (b"LPD", b"IPPOS", b"ASAXBY")
+                  or re.fullmatch(rb"OFA0(?:\.0+)?B0(?:\.0+)?|SFA1(?:\.0+)?B1(?:\.0+)?", cmd)
+                  or cmd.startswith((b"TF.", b"TA.", b"TO.", b"TD", b"LN", b"IN"))):
+                continue
+            else:
+                raise EvidenceError("Gerber 含未支持的极性、变换或扩展指令")
+        elif cmd in (b"M02", b"M00"):
+            ended = True
+        elif cmd in (b"G01", b"G02", b"G03", b"G1", b"G2", b"G3", b"G74", b"G75", b"G90"):
+            continue
+        elif cmd in (b"G36", b"G37"):
+            if region == (cmd == b"G36"):
+                raise EvidenceError("Gerber 区域边界无效")
+            region = not region
+        elif re.fullmatch(rb"(?:G54)?D\d{2,6}", cmd):
+            if int(cmd.split(b"D")[1]) not in apertures:
+                raise EvidenceError("Gerber 使用未定义的光圈")
+            selected = True
+        else:
+            move = _OPERATION.fullmatch(cmd)
+            if not move or not (fmt and units) or not (move[2] or move[3]):
+                raise EvidenceError("Gerber 指令或坐标格式不受支持")
+            if move[2]:
+                x = int(move[2])
+            if move[3]:
+                y = int(move[3])
+            if x is None or y is None:
+                raise EvidenceError("Gerber 起始坐标不完整")
+            if move[4] == b"2":
+                continue
+            if not selected:
+                raise EvidenceError("Gerber 绘图前缺少光圈选择")
+            drawn = True
+            if move[4] == b"3":
+                if region:
+                    raise EvidenceError("Gerber 区域内不允许闪光")
+                flashed = True
+                if collect_flashes:
+                    flashes.add((x, y))
+    if require_flash and not flashed:
+        raise EvidenceError("外层铜没有有效 D03 闪光")
+    if not ended or region or not drawn:
+        raise EvidenceError("Gerber 缺少图形、区域未闭合或缺少结束标记")
+    return flashes
 
 
 def _finite(value):
@@ -65,11 +179,12 @@ def _edges(path):
 
 
 def _drawn_edges(data):
+    parse_gerber(data)
     scale = coordinate_scale(data)
     first = current = None
     for raw in data.splitlines():
         line = raw.strip()
-        if not line or line.startswith((b"G04 ", b"%FS", b"%MO", b"%ADD", b"G54D", b"G75*", b"M02*")):
+        if not line or line.startswith((b"G04 ", b"%FS", b"%MO", b"%ADD", b"G54D", b"G75*", b"M02*", b"M00*")):
             continue
         match = _MOVE.fullmatch(line)
         if not match:
@@ -94,41 +209,71 @@ def _drawn_edges(data):
         raise EvidenceError("Gerber 板框未闭合")
 
 
-def _cell(row):
-    return (math.floor(row[0] / TOLERANCE), math.floor(row[1] / TOLERANCE))
+def match_indices(expected, actual, *, reversible=False):
+    """Maximum cardinality matching. Prefer closer candidates and stable tie breaks."""
+    limit = TOLERANCE + 1e-10
 
+    def cell(row):
+        return math.floor(row[0] / limit), math.floor(row[1] / limit)
 
-def _compare(expected, actual, *, reversible=False):
-    """Consume each exported primitive exactly once, independently of file order."""
     grid = defaultdict(list)
-    for record in actual:
-        grid[_cell(record)].append(record)
+    for index, record in enumerate(actual):
+        grid[cell(record)].append(index)
 
-    def take(row):
-        x, y = _cell(row)
-        for ix in range(x - 1, x + 2):
-            for iy in range(y - 1, y + 2):
-                bucket = grid.get((ix, iy), ())
-                for n, record in enumerate(bucket):
-                    if len(record) == len(row) and all(abs(a - b) <= TOLERANCE + 1e-10 for a, b in zip(record, row)):
-                        bucket.pop(n)
-                        return True
-        return False
-
-    missing = []
-    for row in expected:
-        if take(row):
-            continue
+    def candidates(row):
+        orientations = [row]
         if reversible:
             reverse = row[2:4] + row[:2]
             if len(row) == 7:
                 reverse += (*row[4:6], -row[6])
-            if take(reverse):
+            orientations.append(reverse)
+        distances = {}
+        for oriented in orientations:
+            x, y = cell(oriented)
+            for ix in range(x - 1, x + 2):
+                for iy in range(y - 1, y + 2):
+                    for index in grid.get((ix, iy), ()):
+                        record = actual[index]
+                        if len(record) != len(oriented):
+                            continue
+                        distance = max(abs(a - b) for a, b in zip(record, oriented))
+                        if distance <= limit:
+                            distances[index] = min(distance, distances.get(index, limit))
+        return sorted(distances, key=lambda j: (distances[j], actual[j], j))
+
+    # An augmenting path can reassign earlier matches when a later primitive
+    # has fewer choices. Walk iteratively even for long chains of nearby pads.
+    owner, matched = {}, {}
+    for start in sorted(range(len(expected)), key=expected.__getitem__):
+        queue = deque([start])
+        parents = {}
+        while queue:
+            left = queue.popleft()
+            for right in candidates(expected[left]):
+                if right in parents:
+                    continue
+                parents[right] = left
+                if right in owner:
+                    queue.append(owner[right])
+                    continue
+                while right is not None:
+                    left = parents[right]
+                    owner[right] = left
+                    right, matched[left] = matched.get(left), right
+                break
+            else:
                 continue
-        missing.append(row)
-    extra = [record for bucket in grid.values() for record in bucket]
+            break
+    return matched
+
+
+def _compare(expected, actual, *, reversible=False):
+    """Consume each exported primitive exactly once, independently of file order."""
+    matched = match_indices(expected, actual, reversible=reversible)
+    missing = sorted(set(range(len(expected))) - matched.keys(), key=expected.__getitem__)
+    extra = sorted(set(range(len(actual))) - set(matched.values()), key=actual.__getitem__)
     return {"expected": len(expected), "actual": len(actual), "missing": len(missing), "extra": len(extra),
-            "missingExamplesMm": missing[:5], "extraExamplesMm": extra[:5]}
+            "missingExamplesMm": [expected[i] for i in missing[:5]], "extraExamplesMm": [actual[i] for i in extra[:5]]}
 
 
 def compare_outline(members, pcb):

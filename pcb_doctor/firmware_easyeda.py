@@ -121,7 +121,10 @@ def _manifest(manifest):
             base = _address(strap.get("baseAddress"))
             bits = set()
             selectors = set()
-            for entry in _list(strap.get("bits"), f"{ref}.addressStrap.bits"):
+            entries = _list(strap.get("bits"), f"{ref}.addressStrap.bits")
+            if not entries:
+                raise EvidenceError(f"{ref}.addressStrap.bits 不能为空。")
+            for entry in entries:
                 entry = _mapping(entry, f"{ref} 地址位")
                 selector = _selector(entry.get("pin"), f"{ref} 地址引脚")
                 bit = entry.get("bit")
@@ -254,8 +257,8 @@ def _fit(ref, topology, declared=None, *, external=False):
         # cannot be compared with the manufacturer part number of the socket.
         module_on_header = bool(external and re.match(r"^(?:HDR|CONN?|HEADER|SOCKET)(?:[-_ ]|$)",
                                                       actual["Footprint"], re.I))
-        if declared and not module_on_header and any(part and part != declared for part in
-                            (design["Manufacturer Part"], actual["Manufacturer Part"])):
+        parts = [row.get("Manufacturer Part") for row in (design, basis, actual)]
+        if declared and not module_on_header and any(part and part != declared for part in parts):
             conflicts.append("part")
         if topology.pcb is not None:
             pcb = topology.pcb["components"][ref]
@@ -270,7 +273,7 @@ def _fit(ref, topology, declared=None, *, external=False):
         elif module_on_header:
             data["externalModule"] = True
             status, message = "unknown", f"已核对 {ref} 连接器，板上 BOM 无法确认外接模块 {declared} 的实际型号和装配。"
-        elif declared and not (design["Manufacturer Part"] and actual["Manufacturer Part"]):
+        elif declared and not all(parts):
             status, message = "unknown", f"{ref} 缺少核实固件型号 {declared} 所需的制造商型号。"
         else:
             detail = f"型号与清单 {declared} 相符。" if declared else "清单未指定型号，仅核对已提供的属性。"
@@ -561,8 +564,11 @@ def _check_topology(topology, mcu, buses, devices, mcu_part=None):
                 if (cs["status"] == "pass"
                         and cs["evidence"]["mcuConnection"]["net"] in bus_nets.get(name, ())):
                     cs.update(status="fail", severity="critical", message="SPI 片选与总线信号共用网络。")
-                if cs["status"] == "pass" and name in bus_nets and ref in topology.effective:
-                    chip_selects[bus_nets[name], cs["evidence"]["mcuConnection"]["net"]].append(ref)
+                # The same MCU output selects both devices even on separate SPI buses.
+                # Resolve pin aliases first, and include shorted outputs on the same net.
+                host = cs["evidence"]["mcuConnection"]
+                if host and host["net"] and ref in topology.effective:
+                    chip_selects[host["net"]].append((ref, name, host["number"]))
                 yield cs
             else:
                 cs, strap = topology.pin(ref, device["pins"]["cs"]), topology.pin(ref, mode_pin)
@@ -578,13 +584,15 @@ def _check_topology(topology, mcu, buses, devices, mcu_part=None):
                     and all(state == "pass" for state in continuity)):
                 addresses[bus_nets[name]].append((name, ref, hardware))
 
-    for (nets, cs_net), refs in chip_selects.items():
-        if len(refs) > 1:
-            refs = sorted(refs)
+    for cs_net, connections in chip_selects.items():
+        if len(connections) > 1:
+            refs = sorted(ref for ref, _, _ in connections)
+            buses_used = sorted({name for _, name, _ in connections})
+            numbers = sorted({pin for _, _, pin in connections})
             yield _finding(f"CS-SHARED-{refs[0]}", "SPI 片选复用", "unknown",
-                           f"{'、'.join(refs)} 在同一物理 SPI 总线上共用 {cs_net}，"
-                           "请确认是否设计为广播或级联。",
-                           ref=refs[0], data={"devices": refs, "busNets": list(nets), "chipSelect": cs_net})
+                           f"{'、'.join(refs)} 共用 MCU 片选网络 {cs_net}，请确认是否设计为广播或级联。",
+                           ref=refs[0], data={"devices": refs, "chipSelect": cs_net, "mcuPins": numbers,
+                                              "buses": buses_used, "busNets": list(bus_nets.get(buses_used[0], ()))})
 
     for devices_on_bus in addresses.values():
         if len(devices_on_bus) < 2:

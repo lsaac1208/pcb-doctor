@@ -1,0 +1,92 @@
+"""Adversarial probe and native copper edits using the same board as the release gate."""
+import json
+from pathlib import Path
+import unittest
+import zipfile
+
+from pcb_doctor import EvidenceError
+from pcb_doctor.gerber_binding import _copper, _flashes, probe_checks
+from pcb_doctor.pcb_sync import inspect_project_pcb
+from pcb_doctor.preorder import _ROLE_ORDER, _classify, _role_check
+
+
+DEMO = Path(__file__).resolve().parents[1] / "examples/demo-board"
+TOP = "Gerber_TopLayer.GTL"
+BOTTOM = "Gerber_BottomLayer.GBL"
+PROBE = "FlyingProbeTesting.json"
+
+
+class GerberBindingTests(unittest.TestCase):
+    def setUp(self):
+        self.pcb = inspect_project_pcb(next((DEMO / "project").glob("*.eprj3")))
+        with zipfile.ZipFile(DEMO / "gerber.zip") as archive:
+            self.files = {name: archive.read(name) for name in archive.namelist()}
+        self.probe = json.loads(self.files[PROBE])
+
+    def checks(self):
+        self.files[PROBE] = json.dumps(self.probe).encode()
+        return probe_checks([{"roles": _classify(name), "data": data}
+                             for name, data in self.files.items()], self.pcb)
+
+    def test_all_demo_centers_match_native_coordinates(self):
+        self.assertEqual(self.probe["lengthUnit"], "mil")
+        names = set()
+        for _, name, x, y, *_ in self.probe["pins"]["rows"]:
+            ref, number = name.split("_")
+            pad, = self.pcb["components"][ref]["padCenters"][number]
+            self.assertAlmostEqual(pad["x"], x * 0.0254)
+            self.assertAlmostEqual(pad["y"], y * 0.0254)
+            names.add(name)
+        self.assertEqual(len(names), 46)
+        self.assertEqual(self.checks()["GERBER-PADS"][2]["compared"], 55)
+
+    def test_probe_and_copper_cannot_move_together_to_a_decoy(self):
+        pin = self.probe["pins"]["rows"][0]
+        self.assertEqual(pin[1], "C1_1")
+        pin[2] += 100
+        self.files[TOP] = self.files[TOP].replace(b"M02*", b"G01X2082800Y-912800D03*M02*")
+        checks = self.checks()
+        self.assertEqual(checks["GERBER-BOARD"][0], "fail")
+        self.assertEqual(checks["GERBER-PADS"][0], "fail")
+        self.assertEqual(checks["GERBER-PADS"][2]["missing"], 0)
+        self.assertEqual(checks["GERBER-PADS"][2]["centerConflicts"], ["C1_1"])
+
+    def test_probe_tolerance_cannot_be_added_to_copper_tolerance(self):
+        self.probe["pins"]["rows"][0][2] += 0.0008 / 0.0254
+        self.files[TOP] = self.files[TOP].replace(b"X1828800Y-912800D03", b"X1828960Y-912800D03")
+        checks = self.checks()
+        self.assertEqual(checks["GERBER-BOARD"][0], "pass")
+        self.assertEqual(checks["GERBER-PADS"][0], "fail")
+        self.assertEqual(checks["GERBER-PADS"][2]["examples"][0]["pin"], "C1_1")
+
+    def test_distinct_contacts_cannot_reuse_a_flash_even_if_repeated_in_file(self):
+        data = self.files[TOP].replace(b"M02*", b"X1828800Y-912800D03*M02*")
+        members = [{"roles": {"top-cu"}, "data": data}, {"roles": {"bot-cu"}, "data": self.files[BOTTOM]}]
+        contacts = {"T": [("A", 18.288, -9.128), ("B", 18.2885, -9.128)], "B": []}
+        status, _, details = _copper(({}, {}, contacts), members)
+        self.assertEqual((status, details["missing"]), ("fail", 1))
+
+    def test_inconsistent_network_at_same_contact_is_not_deduplicated(self):
+        pin = self.probe["pins"]["rows"][0].copy()
+        pin[6] = "GND"
+        self.probe["pins"]["rows"].append(pin)
+        self.assertNotEqual(self.checks()["GERBER-BOARD"][0], "pass")
+
+    def test_both_native_outer_layers_require_flashes_without_probe_evidence(self):
+        for name, role in ((TOP, "top-cu"), (BOTTOM, "bot-cu")):
+            spec = next(s for s in _ROLE_ORDER if s[0] == role)
+            member = {"name": name, "roles": {role}, "data": self.files[name].replace(b"D03*", b"D01*")}
+            self.assertEqual(_role_check(spec, [member])["status"], "fail")
+
+    def test_injected_commands_do_not_count_as_native_copper(self):
+        data = self.files[BOTTOM]
+        for command in (b"G91*", b"%LPC*%", b"%SRX2Y2I1J1*%", b"%LMX*%", b"%LR90*%",
+                        b"%LS2*%", b"%MIA1B0*%", b"G99*", b"M02*", b"M00*"):
+            with self.subTest(command=command):
+                self.files[BOTTOM] = data.replace(b"G54D10*", command + b"G54D10*", 1)
+                self.assertEqual(self.checks()["GERBER-PADS"][0], "unknown")
+        for bad in (data.replace(b"M02*", b""), data + b"X1Y2D03*", data + b"D10*",
+                    data.replace(b"G54D10*", b"", 1), data.replace(b"G54D10*", b"D99*", 1),
+                    data.replace(b"D03*", b"D01*")):
+            with self.assertRaises(EvidenceError):
+                _flashes(bad)

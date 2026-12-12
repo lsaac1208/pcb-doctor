@@ -8,7 +8,8 @@ import re
 from typing import Optional
 
 from . import EvidenceError, SCHEMA, bom_items
-from .repair import build_plan
+from .gerber_geometry import MIL
+from .repair import build_plan, read_json, unique_object
 from .rules import REPORT_SCHEMA
 
 
@@ -28,12 +29,12 @@ def _meta_wins(incoming_ticket, incoming_client, current_ticket, current_client,
 
 def _pcb_records(path):
     records = {}
-    footprint_pads = defaultdict(set)
-    footprint_titles = {}
-    device_meta = {}
-    device_deleted = {}
-    footprint_uuid = None
-    device_uuid = None
+    # Retain tombstones until replay finishes so stale writes cannot resurrect pads.
+    versioned = {}
+    local_pads = defaultdict(dict)
+    footprint_pads = defaultdict(dict)
+    deleted = {}
+    doc_type = doc_uuid = None
     doc_client = ""
     pcb_found = in_pcb = False
     pcb_uuid = None
@@ -46,110 +47,100 @@ def _pcb_records(path):
                 if not line:
                     continue
                 outer, inner = line.split("||", 1)
-                head = json.loads(outer)
+                head = json.loads(outer, object_pairs_hook=unique_object)
                 kind = head["type"]
                 if not isinstance(kind, str) or not kind:
                     raise ValueError("记录类型无效")
-                if (kind not in ("DOCHEAD", "DELETE_DOC") and not (in_pcb and kind in PCB_RECORD_TYPES)
-                        and not (footprint_uuid and kind in ("PAD", "META"))
-                        and not (device_uuid and kind == "META")):
-                    continue
                 inner = inner.removesuffix("|").strip()
-                data = json.loads(inner) if inner else None
+                data = json.loads(inner, object_pairs_hook=unique_object) if inner else None
                 if kind == "DOCHEAD":
                     doc_type = data["docType"]
                     in_pcb = doc_type == "PCB"
                     doc_client = _text(data.get("client"))
-                    footprint_uuid = _text(data.get("uuid")) if doc_type == "FOOTPRINT" else None
-                    device_uuid = _text(data.get("uuid")) if doc_type == "DEVICE" else None
+                    doc_uuid = _text(data.get("uuid"))
                     if in_pcb:
-                        uuid = data.get("uuid")
-                        if pcb_found and (not uuid or pcb_uuid != uuid):
+                        if pcb_found and (not doc_uuid or pcb_uuid != doc_uuid):
                             raise EvidenceError(f"{path.name} 包含多个 PCB 文档，无法唯一核验。")
-                        pcb_found, pcb_uuid = True, uuid
+                        pcb_found, pcb_uuid = True, doc_uuid
                     continue
+                ticket = head.get("ticket")
                 if kind == "DELETE_DOC":
-                    target_uuid = (
-                        _text(data.get("uuid")) if isinstance(data, dict) and data.get("uuid") else device_uuid
-                    )
-                    if target_uuid:
-                        ticket = head.get("ticket") if type(head.get("ticket")) is int else None
-                        prev_del = device_deleted.get(target_uuid)
-                        if prev_del is None or _meta_wins(ticket, doc_client, prev_del[0], prev_del[1]):
-                            device_deleted[target_uuid] = (ticket, doc_client)
-                        for key, (entry_t, entry_c, _state, _val) in list(device_meta.items()):
-                            if key[0] == target_uuid and _meta_wins(ticket, doc_client, entry_t, entry_c):
-                                device_meta[key] = (ticket, doc_client, "deleted", None)
+                    target = _text(data.get("uuid")) if isinstance(data, dict) else ""
+                    target = target or doc_uuid
+                    if target and (target not in deleted or _meta_wins(ticket, doc_client, *deleted[target])):
+                        deleted[target] = (ticket, doc_client)
+                        for key, (t, client, _) in versioned.items():
+                            if key[0] == target and _meta_wins(ticket, doc_client, t, client):
+                                versioned[key] = (ticket, doc_client, None)
                     continue
-                raw_id = head.get("id")
-                if footprint_uuid and kind == "META":
-                    footprint_titles[footprint_uuid] = _text(data.get("title")) if isinstance(data, dict) else ""
+                if not (in_pcb and kind in PCB_RECORD_TYPES
+                        or doc_uuid and doc_type == "FOOTPRINT" and kind in ("PAD", "META")
+                        or doc_uuid and doc_type == "DEVICE" and kind == "META"):
                     continue
-                if raw_id is None and device_uuid and kind == "META":
+                record_id = head.get("id")
+                if record_id is None and kind == "META":
                     record_id = "META"
-                elif not isinstance(raw_id, str) or not raw_id:
+                if not isinstance(record_id, str) or not record_id:
                     raise ValueError("记录 ID 无效")
-                else:
-                    record_id = raw_id
-                if footprint_uuid:
-                    if data is None or data == "":
-                        footprint_pads[footprint_uuid].discard(record_id)
-                    elif isinstance(data, dict):
-                        footprint_pads[footprint_uuid].add(record_id)
+                if data == "":
+                    data = None
+                if data is not None and not isinstance(data, dict):
+                    raise ValueError("记录载荷必须为对象、空字符串或 null")
+                if kind == "PAD" and data is not None:
+                    # Remember that definitions existed even if every pad is later deleted.
+                    if in_pcb:
+                        parent = _text(data.get("parentId") or data.get("componentId"))
+                        if parent:
+                            local_pads.setdefault(parent, {})
                     else:
-                        raise ValueError("焊盘载荷必须为对象、空字符串或 null")
-                    continue
-                if device_uuid and kind == "META":
-                    key = device_uuid, record_id
-                    ticket = head.get("ticket") if type(head.get("ticket")) is int else None
-                    if data is not None and data != "" and not isinstance(data, dict):
-                        raise ValueError("记录载荷必须为对象、空字符串或 null")
-                    prev_del = device_deleted.get(device_uuid)
-                    if prev_del is not None and not _meta_wins(
-                        ticket, doc_client, prev_del[0], prev_del[1], strict_tie=True
-                    ):
+                        footprint_pads.setdefault(doc_uuid, {})
+                if kind in ("PAD", "META"):
+                    key = doc_uuid, doc_type, kind, record_id
+                    if doc_uuid in deleted and not _meta_wins(
+                            ticket, doc_client, *deleted[doc_uuid], strict_tie=True):
                         continue
-                    prev = device_meta.get(key)
-                    if prev is not None and not _meta_wins(ticket, doc_client, prev[0], prev[1]):
-                        continue
-                    if data is None or data == "":
-                        device_meta.pop(key, None)
-                        device_meta[key] = (ticket, doc_client, "deleted", None)
-                    else:
-                        attributes = data.get("attributes")
-                        if isinstance(attributes, dict) and "Footprint" in attributes:
-                            entry = (ticket, doc_client, "set", attributes.get("Footprint"))
-                        else:
-                            entry = (ticket, doc_client, "no_fp", None)
-                        # Reinsertion keeps log order when several META rows share one device.
-                        device_meta.pop(key, None)
-                        device_meta[key] = entry
+                    previous = versioned.get(key)
+                    if previous is None or _meta_wins(ticket, doc_client, *previous[:2]):
+                        versioned.pop(key, None)
+                        versioned[key] = (ticket, doc_client, data)
                     continue
                 key = kind, record_id
-                if data is None or data == "":
-                    records.pop(key, None)
-                elif isinstance(data, dict):
-                    # Reinsertion reflects log order for attributes with different record IDs.
-                    records.pop(key, None)
+                # Reinsertion reflects log order for attributes with different record IDs.
+                records.pop(key, None)
+                if data is not None:
                     records[key] = data
-                else:
-                    raise ValueError("记录载荷必须为对象、空字符串或 null")
     except OSError as error:
         raise EvidenceError(f"无法读取 PCB 文件 {path.name}：{error.strerror}") from error
     except (ValueError, TypeError, KeyError) as error:
         raise EvidenceError(f"{path.name} 第 {line_number} 行 PCB 日志格式无效：{error}") from error
     if not pcb_found:
         raise EvidenceError(f"{path.name} 中没有 PCB 文档，工程 PCB 文件可能仍是空骨架。")
-    device_footprints = {}
-    device_fp_meta = {}
-    for (uuid, _record_id), (ticket, client, state, raw_fp) in device_meta.items():
-        if state != "set":
+    device_footprints, footprint_titles, meta_versions = {}, {}, {}
+    for (uuid, document, kind, record_id), (ticket, client, data) in versioned.items():
+        if kind == "PAD":
+            if document == "FOOTPRINT":
+                pads = footprint_pads[uuid]
+                if data is not None:
+                    pads[record_id] = data
+            elif data is not None:
+                parent = data.get("parentId") or data.get("componentId")
+                if parent:
+                    local_pads[parent][record_id] = data
             continue
-        prev = device_fp_meta.get(uuid)
-        if prev is None or _meta_wins(ticket, client, prev[0], prev[1]):
-            device_fp_meta[uuid] = (ticket, client)
-            device_footprints[uuid] = raw_fp
-    return records, footprint_pads, device_footprints, footprint_titles
+        if data is None:
+            continue
+        if document == "DEVICE":
+            attrs = data.get("attributes")
+            if not isinstance(attrs, dict) or "Footprint" not in attrs:
+                continue
+        key = document, uuid
+        if key not in meta_versions or _meta_wins(ticket, client, *meta_versions[key]):
+            meta_versions[key] = ticket, client
+            if document == "DEVICE":
+                device_footprints[uuid] = attrs["Footprint"]
+            else:
+                footprint_titles[uuid] = data.get("title")
+    return records, footprint_pads, local_pads, device_footprints, footprint_titles, pcb_uuid
 
 
 def _text(value):
@@ -161,16 +152,50 @@ def _text(value):
 
 
 def _composite_id(kind, record_id, size):
-    parts = json.loads(record_id)
+    parts = json.loads(record_id, object_pairs_hook=unique_object)
     if not isinstance(parts, list) or len(parts) != size or parts[0] != kind:
         raise ValueError("复合记录 ID 无效")
     return parts
 
 
+def _pad_centers(definitions, links, placement, layer_type):
+    """Validate PAD_NET references and transform local mil coordinates to board mm."""
+    centers = defaultdict(list)
+    if definitions is None:  # Some exports contain only logical PAD_NET rows.
+        return {}
+    for number, element in links:
+        if not isinstance(element, str) or element not in definitions:
+            raise ValueError(f"PAD_NET {number} 引用不存在的 PAD 元素 {element}")
+        num = definitions[element].get("num")
+        if type(num) not in (str, int) or str(num) != number:
+            raise ValueError(f"PAD_NET {number} 与 PAD {element} 编号 {num} 不一致")
+    if not all(field in placement for field in ("x", "y", "angle")):
+        return {}
+    angle = math.radians(placement["angle"])
+    cosine, sine = math.cos(angle), math.sin(angle)
+    for element, pad in sorted(definitions.items()):
+        if "centerX" not in pad and "centerY" not in pad:
+            continue
+        x, y = pad.get("centerX"), pad.get("centerY")
+        if any(type(n) not in (int, float) or not math.isfinite(n) for n in (x, y)):
+            raise ValueError(f"PAD {element} 中心坐标无效")
+        if layer_type == "BOTTOM":
+            x = -x
+        world_x = (placement["x"] + x * cosine - y * sine) * MIL
+        world_y = (placement["y"] + x * sine + y * cosine) * MIL
+        if not math.isfinite(world_x) or not math.isfinite(world_y):
+            raise ValueError(f"PAD {element} 变换后坐标无效")
+        centers[str(pad.get("num", ""))].append({
+            "x": world_x, "y": world_y, "element": element,
+            "layerId": pad.get("layerId"), "hole": pad.get("hole"),
+        })
+    return dict(centers)
+
+
 def parse_epcb2(epcb2_path: Path) -> dict:
     """Replay live PCB records and index placed components by designator."""
     path = Path(epcb2_path)
-    records, footprint_pads, device_footprints, footprint_titles = _pcb_records(path)
+    records, footprint_pads, local_pads, device_footprints, footprint_titles, pcb_uuid = _pcb_records(path)
     layers, placements = {}, {}
     inner_layers = []
     known_stack = False
@@ -178,7 +203,7 @@ def parse_epcb2(epcb2_path: Path) -> dict:
     attributes = defaultdict(dict)
     pad_nets = defaultdict(lambda: defaultdict(set))
     pad_instances = defaultdict(Counter)
-    pad_elements = defaultdict(set)
+    pad_links = defaultdict(list)
     nets = set()
     pad_count = 0
     for (kind, record_id), data in records.items():
@@ -201,10 +226,6 @@ def parse_epcb2(epcb2_path: Path) -> dict:
                 key = data.get("key")
                 if key in ("Designator", "Footprint", "Device"):
                     attributes[data["parentId"]][key] = _text(data.get("value"))
-            elif kind == "PAD":
-                component_id = _text(data.get("parentId") or data.get("componentId"))
-                if component_id:
-                    pad_elements[component_id].add(record_id)
             elif kind == "PAD_NET":
                 _, component_id, number, element = _composite_id(kind, record_id, 4)
                 if not isinstance(component_id, str) or not component_id or type(number) not in (str, int):
@@ -215,7 +236,7 @@ def parse_epcb2(epcb2_path: Path) -> dict:
                 if net.strip():
                     pad.add(net)
                     nets.add(net)
-                pad_elements[component_id].add(element if isinstance(element, str) and element else record_id)
+                pad_links[component_id].append((str(number), element))
                 pad_count += 1
             elif kind == "NET":
                 _, name = _composite_id(kind, record_id, 2)
@@ -248,12 +269,17 @@ def parse_epcb2(epcb2_path: Path) -> dict:
             else:
                 footprint = ""
             pads = {number: sorted(names) for number, names in sorted(pad_nets.get(component_id, {}).items())}
+            definitions = footprint_pads.get(footprint)
+            if component_id in local_pads:
+                definitions = {**(definitions or {}), **local_pads[component_id]}
+            links = pad_links[component_id]
+            centers = _pad_centers(definitions, links, data, layer.get("type"))
             components[ref] = {
                 "id": component_id,
                 "uniqueId": _text(data.get("attrs", {}).get("Unique ID")),
                 "deviceUuid": device_uuid,
                 "footprintUuid": footprint,
-                "footprintName": footprint_titles.get(footprint, ""),
+                "footprintName": _text(footprint_titles.get(footprint)),
                 "x": float(data.get("x", 0)),
                 "y": float(data.get("y", 0)),
                 "hasCenter": all(type(data.get(axis)) in (int, float) for axis in ("x", "y")),
@@ -263,7 +289,10 @@ def parse_epcb2(epcb2_path: Path) -> dict:
                 "layerType": layer.get("type", ""),
                 "pads": pads,
                 "padInstances": dict(pad_instances[component_id]),
-                "padCount": len(pad_elements[component_id] | footprint_pads[footprint]),
+                "padCenters": centers,
+                "padCount": len(definitions) if definitions is not None else len({
+                    element if isinstance(element, str) and element else number for number, element in links
+                }),
                 "padConflicts": [number for number, names in pads.items() if len(names) > 1],
             }
         except (ValueError, TypeError, AttributeError, OverflowError) as error:
@@ -281,6 +310,7 @@ def parse_epcb2(epcb2_path: Path) -> dict:
         "outlinePaths": outlines,
         "vias": vias,
         "pcbFile": str(path),
+        "pcbUuid": pcb_uuid,
         "componentCount": len(placements),
         "padNetCount": pad_count,
         "layers": dict(sorted(layers.items())),
@@ -304,14 +334,17 @@ def inspect_project_pcb(project_eprj3: Path, pcb_name: Optional[str] = None) -> 
     if project.suffix.lower() != ".eprj3":
         raise EvidenceError("请选择嘉立创 EDA 的 .eprj3 工程索引。")
     try:
-        index = json.loads(project.read_text(encoding="utf-8-sig"))
+        index = read_json(project)
         pcbs = index.get("profile", {}).get("pcbs", {})
         candidates = []
         for uuid, entry in pcbs.items():
             title = entry["title"]
             if not isinstance(title, str) or not title.strip() or Path(title).name != title or title in (".", ".."):
                 raise ValueError("PCB 标题无效")
-            candidates.append((title, uuid, entry.get("uuid")))
+            expected = entry.get("uuid", uuid)
+            if not isinstance(expected, str) or not expected.strip():
+                raise ValueError("PCB UUID 无效")
+            candidates.append((title, uuid, expected))
     except OSError as error:
         raise EvidenceError(f"无法读取工程索引 {project.name}：{error.strerror}") from error
     except (ValueError, KeyError, TypeError, AttributeError) as error:
@@ -330,11 +363,14 @@ def inspect_project_pcb(project_eprj3: Path, pcb_name: Optional[str] = None) -> 
             raise EvidenceError(f"工程中找不到指定的 PCB：{pcb_name}。可选 PCB：{available}。")
     if len(candidates) != 1:
         raise EvidenceError(f"无法唯一定位 PCB，请使用 pcb_name 指定唯一的 PCB。候选：{available}。")
-    title, _, _ = candidates[0]
+    title, _, expected = candidates[0]
     path = directory / f"{title}.epcb2"
     if not path.is_file():
         raise EvidenceError(f"PCB 文件不存在：{path}。")
-    return parse_epcb2(path)
+    parsed = parse_epcb2(path)
+    if expected is not None and parsed["pcbUuid"] != expected:
+        raise EvidenceError(f"{path.name} 的 PCB UUID 与工程索引不一致。")
+    return parsed
 
 
 def _schematic_components(evidence):

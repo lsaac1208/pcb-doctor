@@ -18,12 +18,13 @@ from pathlib import Path
 
 from . import EvidenceError, bom_items
 from .gerber_binding import probe_checks
-from .gerber_geometry import layer_label
+from .gerber_geometry import layer_label, parse_gerber
 from .order_bom import COMPARED_FIELDS, check_order_bom
 from .order_trace import evaluate_intent, evaluate_order_intent, trace_order, validate_intent
 from .pack_check import check_parsed_pack, check_production_pack, parse_cpl_bytes
 from .placement_compare import compare_reference_placements
 from .pcb_sync import check_inspected_pcb, inspect_project_pcb, is_process_mark
+from .repair import read_json, schematic_digest
 from .rules import audit
 
 
@@ -37,7 +38,6 @@ MAX_CENTRAL_DIR_BYTES = 16 * 1024 * 1024
 MAX_MEMBERS = 4096
 
 _ALLOWED_COMPRESS_TYPES = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
-_GERBER_DRAW_RE = re.compile(rb"(?:[XYIJ][+-]?\d+[^*]*D0?[13]\*|G36\*)")
 _DRILL_TOOL_RE = re.compile(rb"T0*\d+[^\r\n]*C\d")
 _DRILL_HIT_RE = re.compile(rb"(?m)^[ \t]*[XY][+-]?\d")
 _STANDARD_REF = "RS-274X / Excellon；嘉立创 EDA、KiCad 与 Altium 的常规 Gerber 文件名"
@@ -209,14 +209,72 @@ def clean_cpl(evidence, cpl_path, out_path, *, approve=False, project_path=None,
                 outputSha256=hashlib.sha256(payload).hexdigest(), outputPath=str(destination))
 
 
+def _source_digest(evidence, project_path):
+    expected = evidence.get("schematicSha256") if isinstance(evidence, dict) else None
+    if expected is None or expected == "":
+        return "unprovided", None
+    if project_path is None:
+        return "not-requested", None
+    try:
+        actual = schematic_digest(Path(project_path).parent)
+    except OSError:
+        actual = None
+    if actual == expected:
+        return "matched", None
+    state = "mismatch" if actual else "unavailable"
+    return state, {
+        "id": "SCH-SOURCE-DIGEST", "ruleId": "R-PCB-SYNC", "category": "pcb-sync",
+        "title": "原理图源文件摘要", "severity": "critical", "status": "fail" if actual else "unknown",
+        "target": {}, "evidence": {"expected": expected, "actual": actual},
+        "message": "工程原理图与取证时的摘要不一致。" if actual else "无法读取工程原理图以核验摘要。",
+        "standardRef": "EasyEDA .esch2 SHA-256", "fixable": False,
+        "fixHint": "请从当前工程重新导出原理图证据。",
+    }
+
+
+def _root_causes(checks, origins):
+    """Group related findings without changing the checks used for scoring."""
+    groups = {}
+    for index, check in enumerate(checks):
+        if check["status"] == "pass":
+            continue
+        ref = check["target"].get("designator")
+        key = ("designator", ref) if ref else ("category", check["category"])
+        stage = origins[index] if index < len(origins) else "order-review"
+        groups.setdefault(key, []).append((stage, check))
+    causes = []
+    for (field, value), items in groups.items():
+        findings = [c for _, c in items]
+        status = _strictest(c["status"] for c in findings)
+        severity = max((c["severity"] for c in findings), key=("info", "warning", "critical").index)
+        causes.append({
+            field: value, "status": status, "severity": severity,
+            "triggeredCheckIds": [c["id"] for c in findings],
+            "stages": list(dict.fromkeys(stage for stage, _ in items)),
+            "fixable": any(c["fixable"] for c in findings),
+            "summary": next(c["message"] for c in findings if c["status"] == status),
+        })
+    return causes
+
+
 def run_preorder(evidence, *, project_path=None, cpl_path=None, gerber_path=None,
                  connector=None, ground="GND", pcb_name=None, bom_path=None,
                  compare_variants=(), reference_cpl=None, intent=None, require_full=False) -> dict:
     """Run audit plus the optional sync, CPL, and Gerber stages as one report."""
     stages = {}
     checks = []
+    origins = []
+
+    def add_stage(name, report):
+        stages[name] = _stage_view(report)
+        for check in report["checks"]:
+            checks.append(check)
+            origins.append(name)
+
     files = {}
     bom_payload = parsed = bom_report = pack_report = None
+    if isinstance(intent, (str, Path)):
+        intent = read_json(intent)
     if intent is not None:
         validate_intent(intent)
     if compare_variants and (bom_path is None or cpl_path is None):
@@ -224,23 +282,23 @@ def run_preorder(evidence, *, project_path=None, cpl_path=None, gerber_path=None
     if reference_cpl is not None and cpl_path is None:
         raise EvidenceError("参考坐标需要与实际贴片坐标配对。")
     audit_report = audit(evidence, connector=connector, ground=ground)
-    stages["audit"] = _stage_view(audit_report)
-    checks.extend(audit_report.get("checks") or [])
+    add_stage("audit", audit_report)
+    digest_state, digest_check = _source_digest(evidence, project_path)
 
     pcb_data = None
     inspect_error = None
     if project_path is not None:
         pcb_data, inspect_error = _load_pcb(project_path, pcb_name)
         sync_report = check_inspected_pcb(evidence, pcb_data, inspect_error=inspect_error)
-        stages["pcb-sync"] = _stage_view(sync_report)
-        checks.extend(sync_report.get("checks") or [])
+        if digest_check:
+            sync_report = _with_checks(sync_report, [*sync_report["checks"], digest_check])
+        add_stage("pcb-sync", sync_report)
 
     if bom_path is not None:
         bom_payload = _capture_order_file(bom_path, files, "bom")
         bom_report = check_order_bom(evidence, bom_payload, pcb_data=pcb_data)
         files["bom"]["comparedFields"] = ["Designator", "Quantity", *COMPARED_FIELDS]
-        stages["order-bom"] = _stage_view(_with_checks(bom_report, bom_report["checks"]))
-        checks.extend(bom_report["checks"])
+        add_stage("order-bom", _with_checks(bom_report, bom_report["checks"]))
 
     if cpl_path is not None:
         parsed, parse_error = _capture_cpl(cpl_path, files, "cpl")
@@ -249,8 +307,7 @@ def run_preorder(evidence, *, project_path=None, cpl_path=None, gerber_path=None
         if inspect_error:
             pack_checks.append(_inspect_check(inspect_error))
             pack_report = _with_checks(pack_report, pack_checks)
-        stages["pack-check"] = _stage_view(pack_report)
-        checks.extend(pack_report.get("checks") or [])
+        add_stage("pack-check", pack_report)
 
     if reference_cpl is not None:
         if Path(cpl_path).exists() and Path(reference_cpl).exists() and Path(cpl_path).samefile(reference_cpl):
@@ -259,17 +316,15 @@ def run_preorder(evidence, *, project_path=None, cpl_path=None, gerber_path=None
         geometry = compare_reference_placements(parsed, reference)
         if parse_error or reference_error:
             geometry["checks"][0]["message"] = parse_error or reference_error
-        stages["placement-centers"] = _stage_view(_with_checks(geometry, geometry["checks"]))
+        add_stage("placement-centers", _with_checks(geometry, geometry["checks"]))
         stages["placement-centers"]["status"] = geometry["status"]
         stages["placement-centers"]["coverage"] = geometry["coverage"]
-        checks.extend(geometry["checks"])
 
     if gerber_path is not None:
         gerber_report = check_gerber_archive(gerber_path, pcb_data=pcb_data)
         files["gerber"] = gerber_report.get("receipt", {"path": str(gerber_path),
                                                          "error": gerber_report["checks"][0]["message"]})
-        stages["gerber"] = _stage_view(gerber_report)
-        checks.extend(gerber_report.get("checks") or [])
+        add_stage("gerber", gerber_report)
 
     report = _identity(audit_report)
     repair_plan = audit_report["repairPlan"]
@@ -326,6 +381,7 @@ def run_preorder(evidence, *, project_path=None, cpl_path=None, gerber_path=None
         return _strictest(c["status"] for c in checks if c["ruleId"] == rule or c["id"] == identifier)
 
     report["verificationScope"] = {
+        "schematicDigest": digest_state,
         "shipmentBom": stages.get("order-bom", {}).get("status", "not-requested"),
         "shipmentCpl": stages.get("pack-check", {}).get("status", "not-requested"),
         "referencePlacement": stages.get("placement-centers", {}).get("status", "not-requested"),
@@ -358,6 +414,7 @@ def run_preorder(evidence, *, project_path=None, cpl_path=None, gerber_path=None
         healthScore=score,
         summary=summary,
         checks=unique,
+        rootCauses=_root_causes(unique, origins),
         stages=stages,
         repairPlan=repair_plan,
         requireFull=require_full,
@@ -676,7 +733,11 @@ def _role_check(spec: tuple, members: list[dict]) -> dict:
                                  f"{title}的文件名与原生图层标记无法对应。",
                                  evidence=dict(evidence, expectedLayer=expected_label, actualLayer=actual_label),
                                  hint="核对图层名称、面别与导出文件，重新打包。")
-    bad = [item["name"] for item in matched if not _content_ok(item["data"], kind)]
+    # General Gerber artwork can be drawn without flashes. Native EasyEDA
+    # outer copper must also supply pad evidence, even in an archive-only check.
+    native_copper = role in ("top-cu", "bot-cu") and b"G04 EasyEDA Pro " in matched[0]["data"][:2048]
+    bad = [item["name"] for item in matched
+           if not _content_ok(item["data"], kind, require_flash=native_copper)]
     if bad:
         shown = "、".join(bad)
         if kind == "drill":
@@ -730,7 +791,7 @@ def _drill_has_holes(payload: bytes) -> bool:
     return bool(_DRILL_TOOL_RE.search(payload) and _DRILL_HIT_RE.search(payload))
 
 
-def _content_ok(payload: bytes, kind: str) -> bool:
+def _content_ok(payload: bytes, kind: str, *, require_flash=False) -> bool:
     if not payload:
         return False
     if kind == "drill":
@@ -739,12 +800,11 @@ def _content_ok(payload: bytes, kind: str) -> bool:
             and (b"INCH" in payload or b"METRIC" in payload)
             and (b"M30" in payload or b"M00" in payload)
         )
-    return (
-        b"%FS" in payload
-        and b"%MO" in payload
-        and (b"M02*" in payload or b"M00*" in payload)
-        and bool(_GERBER_DRAW_RE.search(payload))
-    )
+    try:
+        parse_gerber(payload, require_flash=require_flash)
+    except EvidenceError:
+        return False
+    return True
 
 
 def validate_output_path(destination: Path, *, protected_paths=(), project_path=None) -> tuple[Path | None, str]:

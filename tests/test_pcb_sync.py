@@ -64,6 +64,78 @@ class PCBSyncTests(unittest.TestCase):
     def check(self):
         return check_pcb_sync(self.evidence, self.project)
 
+    def test_duplicate_log_and_index_keys_are_rejected(self):
+        original = self.board.read_text(encoding="utf-8")
+        self.append(record("OTHER", "a", [1]), record("OTHER", "b", 3), record("OTHER", "c", None))
+        inspect_project_pcb(self.project)
+        for line in ('{"type":"PAD","type":"NET"}||{}|',
+                     '{"type":"COMPONENT","id":"c"}||{"attrs":{"a":1,"a":2}}|'):
+            self.board.write_text(original, encoding="utf-8")
+            self.append(line)
+            with self.assertRaisesRegex(EvidenceError, "重复 JSON"):
+                parse_epcb2(self.board)
+        self.project.write_text('{"profile":{"pcbs":{},"pcbs":{}}}', encoding="utf-8")
+        with self.assertRaisesRegex(EvidenceError, "重复 JSON"):
+            inspect_project_pcb(self.project)
+
+    def test_index_uuid_or_map_key_must_identify_the_board(self):
+        uuid = parse_epcb2(self.board)["pcbUuid"]
+        for key, entry in (("alias", {"uuid": uuid}), (uuid, {})):
+            index = {"profile": {"pcbs": {key: dict(entry, title="PCB1")}}}
+            self.project.write_text(json.dumps(index), encoding="utf-8")
+            self.assertEqual(inspect_project_pcb(self.project)["pcbUuid"], uuid)
+            original = self.board.read_text(encoding="utf-8")
+            self.board.write_text(original.replace(uuid, "foreign"), encoding="utf-8")
+            with self.assertRaisesRegex(EvidenceError, "UUID"):
+                inspect_project_pcb(self.project)
+            self.board.write_text(original, encoding="utf-8")
+
+    def test_mismatched_or_missing_element_does_not_prove_a_connection(self):
+        for element in ("e12", "absent"):
+            with self.subTest(element=element):
+                identifier = pad_record_id(R1, "1", element)
+                self.append(record("PAD_NET", identifier, {"padNet": "CC1"}))
+                with self.assertRaisesRegex(EvidenceError, "PAD_NET"):
+                    parse_epcb2(self.board)
+                self.append(record("PAD_NET", identifier, None))
+
+    def test_pad_replay_tickets_deletes_and_bottom_transform(self):
+        def event(kind, ticket, body):
+            return json.dumps({"type": kind, "id": "p", "ticket": ticket}) + "||" + json.dumps(body) + "|"
+
+        for source in ("FOOTPRINT", "PCB"):
+            with self.subTest(source=source):
+                def head(client):
+                    return record("DOCHEAD", source, {"docType": source, "uuid": source, "client": client})
+
+                pad = {"num": 1, "centerX": 10, "centerY": 5, "layerId": 1, "hole": None}
+                if source == "PCB":
+                    pad["parentId"] = "c"
+                self.board.write_text("\n".join((
+                    record("DOCHEAD", "PCB", {"docType": "PCB", "uuid": "PCB"}),
+                    record("LAYER", "l", {"layerId": 2, "layerType": "BOTTOM"}),
+                    record("COMPONENT", "c", {"layerId": 2, "x": 100, "y": 50, "angle": 90}),
+                    record("ATTR", "a", {"parentId": "c", "key": "Designator", "value": "R1"}),
+                    record("ATTR", "f", {"parentId": "c", "key": "Footprint", "value": "FOOTPRINT"}),
+                    head("b"), event("PAD", 10, dict(pad, centerX=20)), head("a"), event("PAD", 10, pad),
+                    head("z"), event("PAD", 10, None), event("PAD", 9, dict(pad, num=2)),
+                )), encoding="utf-8")
+                center, = parse_epcb2(self.board)["components"]["R1"]["padCenters"]["1"]
+                self.assertAlmostEqual(center["x"], 95 * 0.0254)
+                self.assertAlmostEqual(center["y"], 40 * 0.0254)
+                self.assertEqual(center["element"], "p")
+                self.append(event("PAD", 12, None), event("PAD", 11, pad))
+                self.assertEqual(parse_epcb2(self.board)["components"]["R1"]["padCount"], 0)
+                self.append(event("PAD", 13, pad), event("DELETE_DOC", 15, {}), event("PAD", 14, pad))
+                self.assertEqual(parse_epcb2(self.board)["components"]["R1"]["padCount"], 0)
+                self.append(event("PAD", 16, pad))
+                self.assertEqual(parse_epcb2(self.board)["components"]["R1"]["padCount"], 1)
+                self.append(event("PAD", 17, None),
+                            record("DOCHEAD", "PCB", {"docType": "PCB", "uuid": "PCB"}),
+                            record("PAD_NET", pad_record_id("c", "1", "p"), {"padNet": "GND"}))
+                with self.assertRaisesRegex(EvidenceError, "PAD_NET"):
+                    parse_epcb2(self.board)
+
     def test_real_records_and_synced_snapshot(self):
         parsed = inspect_project_pcb(self.project)
         self.assertEqual(parsed, parse_epcb2(self.board))
@@ -204,8 +276,10 @@ class PCBSyncTests(unittest.TestCase):
         self.assertEqual(self.check()["status"], "pass")
 
     def test_conflicting_elements_and_unassigned_pads_fail(self):
-        self.append(record("PAD_NET", pad_record_id(CONNECTOR, "B5", "extra"), {"padNet": "GND"}),
-                    record("PAD_NET", pad_record_id(CONNECTOR, "A8", "extra"), {"padNet": ""}))
+        self.append(record("PAD", "extra", {"parentId": CONNECTOR, "num": "B5"}),
+                    record("PAD", "extra-nc", {"parentId": CONNECTOR, "num": "A8"}),
+                    record("PAD_NET", pad_record_id(CONNECTOR, "B5", "extra"), {"padNet": "GND"}),
+                    record("PAD_NET", pad_record_id(CONNECTOR, "A8", "extra-nc"), {"padNet": ""}))
         j1 = parse_epcb2(self.board)["components"]["J1"]
         self.assertEqual(j1["padConflicts"], ["B5"])
         self.assertEqual(j1["pads"]["B5"], ["CC2", "GND"])
@@ -283,7 +357,8 @@ class PCBSyncTests(unittest.TestCase):
     def test_unconnected_schematic_pin_with_pcb_net_fails_and_match_is_info(self):
         ok_report = self.check()
         self.assertEqual(ok_report["checks"][0]["severity"], "info")
-        self.append(record("PAD_NET", pad_record_id(CONNECTOR, "A8", "e_sbu"), {"padNet": "VBUS"}))
+        self.append(record("PAD", "e_sbu", {"parentId": CONNECTOR, "num": "A8"}),
+                    record("PAD_NET", pad_record_id(CONNECTOR, "A8", "e_sbu"), {"padNet": "VBUS"}))
         report = self.check()
         self.assertEqual((report["status"], report["exitCode"], report["healthScore"]), ("fail", 1, 75))
         pin_fail, = [c for c in report["checks"] if c["status"] == "fail"]

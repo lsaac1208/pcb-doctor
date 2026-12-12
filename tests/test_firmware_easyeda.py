@@ -92,6 +92,47 @@ class EasyEDAFirmwareTests(unittest.TestCase):
                                             if ref not in self.evidence["omittedRefs"]}, self.identities)
         return check_easyeda_firmware(self.evidence, self.manifest, **kwargs)
 
+    def test_address_strap_requires_at_least_one_bit(self):
+        self.manifest["devices"][0]["addressStrap"]["bits"] = []
+        report = self.check()
+        self.assertEqual(report["status"], "unknown")
+        self.assertIn("addressStrap.bits", findings(report)["FW-EEDA-INPUT"]["message"])
+
+    def test_declared_parts_require_manufacturer_identity(self):
+        self.manifest["mcu"]["part"] = "MCU-1"
+        self.manifest["devices"][0]["part"] = "SENSOR-1"
+        for source in ("blank", "netlist", "both"):
+            if source == "netlist":
+                self.components["MCU"]["props"]["Manufacturer Part"] = "MCU-1"
+                self.components["S1"]["props"]["Manufacturer Part"] = "SENSOR-1"
+            if source == "both":
+                self.identities.update(MCU=("MCU-1", ""), S1=("SENSOR-1", ""))
+            checks = findings(self.check())
+            for ref in ("MCU", "S1"):
+                with self.subTest(source=source, ref=ref):
+                    self.assertEqual(checks[f"FW-EEDA-FIT-{ref}"]["status"] == "pass", source == "both")
+
+    def test_spi_pin_alias_across_independent_buses_is_shared(self):
+        self.components.clear()
+        self.values = {"MCU": "", "U5": "", "U6": ""}
+        self.components["MCU"] = part("MCU", ("GPIO/CS0", "select"),
+                                      *((name, name) for name in ("K1", "I1", "O1", "K2", "I2", "O2")))
+        self.manifest.update(buses={}, devices=[])
+        for i, ref in enumerate(("U5", "U6"), 1):
+            bus = f"spi{i}"
+            pins = dict(sck=f"K{i}", miso=f"I{i}", mosi=f"O{i}")
+            self.components[ref] = part(ref, *((n, n) for n in pins.values()), ("CS", "select"))
+            self.manifest["buses"][bus] = {"type": "spi", "mcuPins": pins}
+            self.manifest["devices"].append(dict(designator=ref, bus=bus, protocol="spi",
+                                                 mcuCsPin="CS0" if i == 1 else 1, pins=dict(pins, cs="CS")))
+        report = self.check()
+        self.assertEqual(report["status"], "unknown")
+        shared = findings(report)["FW-EEDA-CS-SHARED-U5"]["evidence"]
+        self.assertEqual(shared["devices"], ["U5", "U6"])
+        self.assertEqual(shared["mcuPins"], ["1"])
+        self.evidence["omittedRefs"] = ["U6"]
+        self.assertNotIn("FW-EEDA-CS-SHARED-U5", findings(self.check()))
+
     def test_healthy_formats_and_pin_selectors(self):
         report = self.check()
         self.assertEqual((report["schema"], report["status"], report["healthScore"]), (REPORT_SCHEMA, "pass", 100))
