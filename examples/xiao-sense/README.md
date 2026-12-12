@@ -62,10 +62,10 @@ pcb-doctor firmware-check stock/zephyr --pcb "$pcb" --schematic "$sheet" \
 
 ## 一条命令重放五个判例
 
-在 PCB Doctor 仓库根目录执行以下命令。本地实验资料已放在 `logs/firmware-review`。脚本逐次调用正式 CLI，比较实际退出码、状态和全部失败检查的标识，五组都与预期一致时返回 0。
+仓库不包含编译生成的二进制大文件，请先从 [GitHub Release v0.6.2](https://github.com/lsaac1208/pcb-doctor/releases/tag/v0.6.2)（仓库 `lsaac1208/pcb-doctor`）下载附件 `xiao-sense-firmware-review-bundle.tar.gz` 并解压到 `/tmp/xiao-bundle`（详细校验和与 5 组输出见 [公开复现汇总](../../docs/evidence/xiao-sense-replay-summary.md)），再在仓库根目录运行：
 
 ```sh
-python examples/xiao-sense/replay.py logs/firmware-review
+python3 examples/xiao-sense/replay.py /tmp/xiao-bundle/firmware-review
 ```
 
 从新检出构造同样的资料包时，将原厂 PCB 和含 U3 的原理图子页放入 `board/`，将三次构建的 `build/zephyr/` 内容分别放入 `stock/`、`header/`、`address/`，将两次导出的 BOM 命名为 `stock-order.csv`、`dnp-order.csv`。原厂档案及编译产物由前述来源取得。

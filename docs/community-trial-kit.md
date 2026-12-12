@@ -197,9 +197,10 @@ Git Bash 可以直接跑上一节的 `python3` 命令。PowerShell 里 `/tmp/pcb
 ### 4.3 打钩时看这些，不看感觉
 
 - unittest 末行是 `OK`。把 `Ran N tests` 原样写进 Issue。
+- `python3 -B -m pcb_doctor demo` 退出 `0`，输出中 `mixedCase.status=fail`、`healthyCase.status=pass`。`pre-order --require-full` 健康样例退出 `0`、`orderVerified=true`。
 - `usbc-audit` 为 `1`，`power-audit` 为 `1`，`spoofed-bom` 为 `2`。
 - `dry-run` 为 `0` 且没有创建输出目录；`approve-fix` 为 `0` 且 `sourceUnchanged` 为 `true`；`replay-reject` 为 `2`。
-- 离线 HTML 能在断网浏览器里打开。本次只核对了生成命令退出码 `0`，以及文件里有 `default-src 'none'`。筛选和亮暗色请试用者自己点一次，不要替他打钩。
+- 离线 HTML 能在断网浏览器里打开。本次只核对了生成命令退出码 `0`，以及文件里有 `default-src 'none'`（HTML 体积约 58–65 KB，以本机实生成为准）。筛选和亮暗色请试用者自己点一次，不要替他打钩。
 - 任务 3 要么写出 `live-verify` 的退出码，要么写「未安装客户端，任务 3 跳过」。
 
 ## 5. 收到外部反馈之后怎么归档

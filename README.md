@@ -46,7 +46,7 @@ python3 -B -m pcb_doctor pre-order examples/demo-board/basis.json --require-full
 
 ![PCB Doctor 混合订单拦截离线 HTML 仪表盘实拍](docs/images/preorder-mixed-dashboard.png)
 
-> 截图来自早期版本。当前字段和检查数量以本地生成的报告为准。
+> 基于 `v0.6.2` 离线 HTML 的无头浏览器实拍：顶部先给出「禁止投板 · orderVerified: 否」与 R2 / 订单冲突根因卡片，再展示 `25` 健康度（`60` 项检查：通过 `57`、失败 `3`）。
 
 **用于发单核验时启用 `--require-full`，或在 MCP 传入 `"require_full": true`**。只有 `orderVerified=true` 才能得到 `pass`。默认模式可单独检查部分文件，缺少发单 BOM 时即使局部检查得到 100 分也不能确认订单。独立的已批准参考 CPL 可通过 `--reference-cpl` 添加。候选对照只说明装配内容是否匹配，无法证明文件来自哪次历史导出。
 
@@ -83,7 +83,7 @@ python3 -B -m pcb_doctor firmware-easyeda examples/badge-firmware/badge-snapshot
 
 ![嘉立创官方 4 层板原生固件×硬件跨层核验 HTML 报告](docs/images/badge-firmware-dashboard.png)
 
-> [官方工程来源和矩阵地址依据](examples/badge-firmware/README.md) 解释了快照如何生成。LSM6DS3TR-C 的 SCL / SDA 是复用脚，只有四条 SPI 信号与同一对端匹配时才跳过相应 I²C 上拉检查。
+> [官方工程来源和矩阵地址依据](examples/badge-firmware/README.md) 解释了快照如何生成（上图为 U2 错填 `0x71` 实拍：19 项检查通过 18、失败 1，顶部直接阻断位号 `U2`）。LSM6DS3TR-C 的 SCL / SDA 是复用脚，只有四条 SPI 信号与同一对端匹配时才跳过相应 I²C 上拉检查。
 
 ---
 
@@ -200,7 +200,8 @@ python3 -B -m pcb_doctor report "$work/fix.json" --out "$work/closed-loop.html"
 为验证同一「证据优先、绝不凭猜测放行」的门禁思路能否下探到**编译后的真实机器码**，我们在开源 **Seeed XIAO nRF52840 Sense v1.1 + Zephyr 4.2.0** 上实现了 `firmware-check`（需安装可选依赖 `pip install '.[firmware]'`）：直接从最终 `zephyr.dts`、`zephyr.elf`（符号表 + DWARF 结构体偏移）与 58,816 字节原始 `zephyr.bin` 定位仅差 2 个字节的 TWIM 引脚表与驱动 I²C 地址，再沿封装球位追到板级焊盘与发单 BOM。
 
 - 该外部样例硬件文件取自 Seeed 官方 KiCad v1.1 工程（详见 [examples/xiao-sense/README.md](examples/xiao-sense/README.md) 中对本机导入测试边界的说明）。
-- 为便于评委一键复现全部 5 组真实判例，已将对应编译产物与板级复现包 `xiao-sense-firmware-review-bundle.tar.gz` 随 [GitHub Release v0.6.1](https://github.com/lsaac1208/pcb-doctor/releases/tag/v0.6.1) 一起发布，解压后执行 `python3 examples/xiao-sense/replay.py <解压目录>` 即可重放。
+- 为便于评委一键复现全部 5 组真实判例，已将对应编译产物与板级复现包 `xiao-sense-firmware-review-bundle.tar.gz` 随 [GitHub Release v0.6.2](https://github.com/lsaac1208/pcb-doctor/releases/tag/v0.6.2) 一起发布（SHA-256 校验与 5 组输出见 [XIAO 复现公开证据](docs/evidence/xiao-sense-replay-summary.md)），解压后执行 `python3 examples/xiao-sense/replay.py <解压目录>` 即可重放。
+- 完整的公开验证结果与可复现构建物清单见 [v0.6.2 公开核验汇总](docs/evidence/v0.6.2-verification-summary.md)。
 
 ---
 

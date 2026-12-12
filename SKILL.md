@@ -103,7 +103,7 @@ stdio 服务：`python3 -m pcb_doctor.mcp_server`。日志只写 stderr，不要
 
 | 参数 | 出现在 | 含义 |
 | --- | --- | --- |
-| `connector`、`ground`（默认 `GND`） | `audit`、`plan`、`diff`；`pre_order` 也收这两项；`firmware_easyeda` 只收 `ground` | USB-C 位号与地网络名 |
+| `connector`、`ground`（默认 `GND`） | `audit`、`plan`、`diff`、`report`、`pre_order` 也收这两项；`firmware_easyeda` 只收 `ground` | USB-C 位号与地网络名 |
 | `schematic` | `fix_preview` | 原理图名称，省略时用计划里的 schematic |
 | `diff_path` | `report` | 可选 `pcb-doctor/diff/v1` |
 | `pcb_name` | `pcb_sync`、`pack_check`、`pre_order`、`pack_fix_preview`、`firmware_easyeda` | PCB 文档名。`pack_check` 只在同时提供 `project_path` 时传给 PCB 读取 |
