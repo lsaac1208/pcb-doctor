@@ -258,6 +258,17 @@ _STAGE_PREFIXES = (
 )
 
 
+_RAW_STAGES = {
+    "audit": "原理图审查",
+    "order-bom": "发单 BOM",
+    "pack-check": "贴片坐标",
+    "pcb-sync": "PCB 同步",
+    "gerber": "Gerber",
+    "order-review": "订单变体对照",
+    "placement-centers": "参考坐标",
+}
+
+
 def group_root_causes(report, checks=None) -> list:
     """Deduplicate blocking checks into one card per designator or order conflict.
 
@@ -265,10 +276,14 @@ def group_root_causes(report, checks=None) -> list:
     Otherwise non-passing checks are grouped by ``target.designator``.
     """
     source = report if isinstance(report, dict) else {}
+    normalized = checks if isinstance(checks, list) else normalize_checks(source.get("checks"))
+    checks_by_id = {
+        item["id"]: item for item in normalized
+        if isinstance(item, dict) and item.get("id")
+    }
     provided = source.get("rootCauses") if "rootCauses" in source else None
     if isinstance(provided, list) and all(isinstance(item, dict) for item in provided):
-        return [normalize_provided_cause(item) for item in provided]
-    normalized = checks if isinstance(checks, list) else normalize_checks(source.get("checks"))
+        return [normalize_provided_cause(item, checks_by_id=checks_by_id) for item in provided]
     return causes_from_checks(normalized)
 
 
@@ -369,9 +384,15 @@ def explain_cause(designator: str, rule_ids: list, messages: list) -> str:
     return " ".join(unique) or "存在未通过检查。"
 
 
-def normalize_provided_cause(item: dict) -> dict:
+def normalize_provided_cause(item: dict, checks_by_id: dict | None = None) -> dict:
     target = item.get("target") if isinstance(item.get("target"), dict) else {}
     designator = textify(item.get("designator") or target.get("designator"), fallback="")
+    resolved_checks = []
+    if checks_by_id and isinstance(item.get("triggeredCheckIds"), list):
+        for check_id in item["triggeredCheckIds"]:
+            found = checks_by_id.get(textify(check_id, fallback=""))
+            if found:
+                resolved_checks.append(found)
     raw_rules = item.get("ruleIds")
     if raw_rules is None:
         raw_rules = item.get("rules", item.get("failedRuleIds"))
@@ -385,6 +406,11 @@ def normalize_provided_cause(item: dict) -> dict:
             text = textify(rule, fallback="")
             if text and text not in rule_ids:
                 rule_ids.append(text)
+    if not rule_ids and resolved_checks:
+        for check in resolved_checks:
+            text = textify(check.get("ruleId"), fallback="")
+            if text and text not in rule_ids:
+                rule_ids.append(text)
     raw_stages = item.get("stages", item.get("affectedStages"))
     if isinstance(raw_stages, str):
         raw_stages = [raw_stages]
@@ -392,24 +418,41 @@ def normalize_provided_cause(item: dict) -> dict:
     if isinstance(raw_stages, list):
         for stage in raw_stages:
             text = textify(stage, fallback="")
-            if text and text not in stages:
-                stages.append(text)
+            mapped = _RAW_STAGES.get(text, text)
+            if mapped and mapped not in stages:
+                stages.append(mapped)
+    if not stages and resolved_checks:
+        for check in resolved_checks:
+            mapped = stage_label(check)
+            if mapped and mapped not in stages:
+                stages.append(mapped)
     repairable = item.get("repairable")
     if repairable is None:
         repairable = item.get("fixable") is True
-    explanation = textify(
-        item.get("explanation") or item.get("message") or item.get("summary"),
-        fallback="",
-    )
-    if not explanation:
-        explanation = explain_cause(designator, rule_ids, [])
+    explicit_explain = textify(item.get("explanation") or item.get("message"), fallback="")
+    summary_text = textify(item.get("summary"), fallback="")
+    if explicit_explain:
+        explanation = explicit_explain
+    elif rule_ids and any(rule in _CAUSE_PLAIN for rule in rule_ids):
+        explanation = explain_cause(designator, rule_ids, [summary_text] if summary_text else [])
+    else:
+        explanation = summary_text or explain_cause(
+            designator, rule_ids, [c.get("message") or "" for c in resolved_checks],
+        )
+    category = textify(item.get("category"), fallback="")
     kind = "designator" if designator else "order-conflict"
     if item.get("kind") in ("designator", "order-conflict", "rule") and not designator:
         kind = item["kind"]
+    elif not designator and category and category not in ("order-review", "order-bom"):
+        kind = "rule"
     status = textify(item.get("status"), fallback="")
     blocking = status != "unknown"
-    count = len(rule_ids) or as_int(item.get("count")) or 1
-    label = textify(item.get("label") or item.get("title"), fallback="") or (rule_ids[0] if rule_ids else "订单冲突")
+    triggered_len = len(item.get("triggeredCheckIds")) if isinstance(item.get("triggeredCheckIds"), list) else 0
+    count = max(len(rule_ids), triggered_len, as_int(item.get("count")) or 1)
+    label = (
+        textify(item.get("label") or item.get("title"), fallback="")
+        or (rule_ids[0] if rule_ids else _RAW_STAGES.get(category, category) or "订单冲突")
+    )
     return {
         "kind": kind if designator or kind == "order-conflict" else "rule",
         "designator": designator,

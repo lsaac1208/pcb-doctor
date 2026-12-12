@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from pcb_doctor.report_html import render_html_report
+from pcb_doctor.report_html import group_root_causes, render_html_report
 
 
 PAYLOAD = "<script>alert(1)</script>"
@@ -813,6 +813,49 @@ class ReportHtmlTests(unittest.TestCase):
         self.assertNotIn("位号 <code>R9</code>", page)
         self.assertEqual(page.count("<script"), 3)
         self.assertEqual(page.count("</script>"), 3)
+
+    def test_preorder_triggered_check_ids_resolve_rules_and_stages(self):
+        report = {
+            "status": "fail",
+            "healthScore": 25,
+            "orderVerified": False,
+            "rootCauses": [{
+                "designator": "R2",
+                "status": "fail",
+                "severity": "critical",
+                "triggeredCheckIds": ["ORDER-BOM-MISSING-R2", "CPL-DNP-R2"],
+                "stages": ["order-bom", "pack-check"],
+                "fixable": True,
+                "summary": "发单 BOM 漏了 R2。",
+            }],
+            "checks": [
+                {
+                    "id": "ORDER-BOM-MISSING-R2",
+                    "ruleId": "R-ORDER-BOM-MISSING",
+                    "status": "fail",
+                    "severity": "critical",
+                    "target": {"designator": "R2"},
+                    "message": "发单 BOM 漏了 R2。",
+                },
+                {
+                    "id": "CPL-DNP-R2",
+                    "ruleId": "R-CPL-DNP",
+                    "status": "fail",
+                    "severity": "critical",
+                    "target": {"designator": "R2"},
+                    "message": "CPL 残留 R2。",
+                },
+            ],
+        }
+        causes = group_root_causes(report)
+        self.assertEqual(causes[0]["ruleIds"], ["R-ORDER-BOM-MISSING", "R-CPL-DNP"])
+        self.assertEqual(causes[0]["stages"], ["发单 BOM", "贴片坐标"])
+        self.assertEqual(causes[0]["count"], 2)
+        page = render_html_report(report)
+        self.assert_balanced(page)
+        self.assertIn("发单 BOM、贴片坐标", page)
+        self.assertIn("R-ORDER-BOM-MISSING", page)
+        self.assertIn("触发 2 条互锁拦截", page)
 
 
 if __name__ == "__main__":

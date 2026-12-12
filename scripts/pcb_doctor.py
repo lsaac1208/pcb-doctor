@@ -310,7 +310,9 @@ def check(evidence, connector, ground):
 
 
 def read_json(path):
-    return json.loads(path.read_text(encoding="utf-8"))
+    from pcb_doctor.repair import read_json as _read_json
+
+    return _read_json(path)
 
 
 def _demo_board():
@@ -606,7 +608,7 @@ def main():
                 )
                 result["htmlOutput"] = str(args.html_out)
         elif args.command == "check":
-            evidence = json.loads(args.evidence.read_text(encoding="utf-8"))
+            evidence = read_json(args.evidence)
             result = check(evidence, args.connector, args.ground)
         elif args.command == "fix":
             from pcb_doctor.repair import fix
