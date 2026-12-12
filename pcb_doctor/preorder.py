@@ -726,7 +726,8 @@ def _role_check(spec: tuple, members: list[dict]) -> dict:
     expected_label = {"top-cu": "TopLayer", "bot-cu": "BottomLayer", "top-mask": "TopSolderMaskLayer",
                       "bot-mask": "BottomSolderMaskLayer", "outline": "BoardOutlineLayer",
                       "top-silk": "TopSilkscreenLayer"}.get(role)
-    if expected_label and b"G04 EasyEDA Pro " in matched[0]["data"][:2048]:
+    is_easyeda_native = b"G04 EasyEDA Pro " in matched[0]["data"]
+    if expected_label and is_easyeda_native:
         actual_label = layer_label(matched[0]["data"])
         if actual_label != expected_label:
             return _gerber_check(identifier, title, "fail" if actual_label else "unknown",
@@ -735,7 +736,7 @@ def _role_check(spec: tuple, members: list[dict]) -> dict:
                                  hint="核对图层名称、面别与导出文件，重新打包。")
     # General Gerber artwork can be drawn without flashes. Native EasyEDA
     # outer copper must also supply pad evidence, even in an archive-only check.
-    native_copper = role in ("top-cu", "bot-cu") and b"G04 EasyEDA Pro " in matched[0]["data"][:2048]
+    native_copper = role in ("top-cu", "bot-cu") and is_easyeda_native
     bad = [item["name"] for item in matched
            if not _content_ok(item["data"], kind, require_flash=native_copper)]
     if bad:

@@ -234,7 +234,6 @@ _CAUSE_PLAIN = {
     "R-CPL-DNP": "贴片坐标仍残留声明不装配的器件",
     "R-CPL-SYNC": "贴片坐标与有效装配 BOM 不一致",
     "R-USBC-CC": "USB-C CC 下拉与目标装配不一致",
-    "R-ORDER-TRACE": "BOM 与贴片坐标分别符合不同候选变体",
 }
 
 _STAGE_PREFIXES = (
@@ -242,6 +241,7 @@ _STAGE_PREFIXES = (
     ("R-ORDER-TRACE", "订单变体对照"),
     ("R-ORDER-INTENT", "场景意图"),
     ("R-ORDER-SHIPMENT", "发单意图"),
+    ("R-ORDER-COVERAGE", "完整投板覆盖"),
     ("R-ORDER-", "发单核验"),
     ("R-CPL-", "贴片坐标"),
     ("R-GERBER", "Gerber"),
@@ -303,6 +303,9 @@ def causes_from_checks(checks: list) -> list:
                 "ruleIds": [],
                 "stages": [],
                 "messages": [],
+                "uncoveredMessages": [],
+                "repairableCount": 0,
+                "checkCount": 0,
                 "repairable": False,
                 "blocking": False,
             }
@@ -317,8 +320,12 @@ def causes_from_checks(checks: list) -> list:
         message = check.get("message") or ""
         if message and message not in slot["messages"]:
             slot["messages"].append(message)
+        if message and rule not in _CAUSE_PLAIN and message not in slot["uncoveredMessages"]:
+            slot["uncoveredMessages"].append(message)
+        slot["checkCount"] += 1
         if check.get("fixable") is True or check.get("repairable") is True:
             slot["repairable"] = True
+            slot["repairableCount"] += 1
         if check.get("status") == "fail":
             slot["blocking"] = True
     return [finish_cause(item) for item in groups]
@@ -354,21 +361,35 @@ def stage_label(check: dict) -> str:
 
 def finish_cause(item: dict) -> dict:
     rule_ids = list(item["ruleIds"])
+    total = item.get("checkCount") or len(rule_ids) or 1
+    fixable_count = item.get("repairableCount") or 0
+    if fixable_count == 0:
+        repair_scope = "none"
+    elif fixable_count < total:
+        repair_scope = "partial"
+    else:
+        repair_scope = "all"
     cause = {
         "kind": item["kind"],
         "designator": item["designator"],
         "label": item["label"],
         "ruleIds": rule_ids,
         "stages": list(item["stages"]),
-        "explanation": explain_cause(item["designator"], rule_ids, item["messages"]),
+        "explanation": explain_cause(
+            item["designator"],
+            rule_ids,
+            item["messages"],
+            item.get("uncoveredMessages"),
+        ),
         "repairable": item["repairable"] is True,
+        "repairScope": repair_scope,
         "blocking": item["blocking"] is True,
-        "count": len(rule_ids) or 1,
+        "count": max(total, len(rule_ids) or 1),
     }
     return cause
 
 
-def explain_cause(designator: str, rule_ids: list, messages: list) -> str:
+def explain_cause(designator: str, rule_ids: list, messages: list, uncovered_messages: list | None = None) -> str:
     bits = []
     for rule in rule_ids:
         text = _CAUSE_PLAIN.get(rule)
@@ -376,7 +397,11 @@ def explain_cause(designator: str, rule_ids: list, messages: list) -> str:
             bits.append(text)
     if bits:
         head = f"位号 {designator}：" if designator else ""
-        return head + "；".join(bits) + "。请先统一这一处装配决定，再重导对应文件。"
+        summary = head + "；".join(bits) + "。请先统一这一处装配决定，再重导对应文件。"
+        extra = [msg for msg in (uncovered_messages or []) if msg]
+        if extra:
+            summary += " " + " ".join(extra)
+        return summary
     unique = []
     for message in messages:
         if message and message not in unique:
@@ -431,10 +456,20 @@ def normalize_provided_cause(item: dict, checks_by_id: dict | None = None) -> di
         repairable = item.get("fixable") is True
     explicit_explain = textify(item.get("explanation") or item.get("message"), fallback="")
     summary_text = textify(item.get("summary"), fallback="")
+    uncovered = [
+        textify(check.get("message"), fallback="")
+        for check in resolved_checks
+        if check.get("ruleId") not in _CAUSE_PLAIN and textify(check.get("message"), fallback="")
+    ]
     if explicit_explain:
         explanation = explicit_explain
     elif rule_ids and any(rule in _CAUSE_PLAIN for rule in rule_ids):
-        explanation = explain_cause(designator, rule_ids, [summary_text] if summary_text else [])
+        explanation = explain_cause(
+            designator,
+            rule_ids,
+            [summary_text] if summary_text else [],
+            uncovered,
+        )
     else:
         explanation = summary_text or explain_cause(
             designator, rule_ids, [c.get("message") or "" for c in resolved_checks],
@@ -449,6 +484,11 @@ def normalize_provided_cause(item: dict, checks_by_id: dict | None = None) -> di
     blocking = status != "unknown"
     triggered_len = len(item.get("triggeredCheckIds")) if isinstance(item.get("triggeredCheckIds"), list) else 0
     count = max(len(rule_ids), triggered_len, as_int(item.get("count")) or 1)
+    if resolved_checks:
+        fixable_count = sum(1 for check in resolved_checks if check.get("fixable") is True or check.get("repairable") is True)
+        repair_scope = "none" if fixable_count == 0 else ("partial" if fixable_count < len(resolved_checks) else "all")
+    else:
+        repair_scope = "all" if repairable is True else "none"
     label = (
         textify(item.get("label") or item.get("title"), fallback="")
         or (rule_ids[0] if rule_ids else _RAW_STAGES.get(category, category) or "订单冲突")
@@ -461,6 +501,7 @@ def normalize_provided_cause(item: dict, checks_by_id: dict | None = None) -> di
         "stages": stages,
         "explanation": explanation,
         "repairable": repairable is True,
+        "repairScope": repair_scope,
         "blocking": blocking,
         "count": count,
     }
@@ -801,7 +842,13 @@ def render_root_cause(model: dict) -> str:
     for cause in model["rootCauses"]:
         heading = cause_heading(cause)
         stages = "、".join(cause["stages"]) if cause["stages"] else "未标注"
-        badge = "可自动修复" if cause["repairable"] else "需人工改单"
+        repair_scope = cause.get("repairScope")
+        if repair_scope == "partial":
+            badge = "部分可自动修复（含需人工项）"
+        elif repair_scope == "all" or (repair_scope is None and cause["repairable"]):
+            badge = "可自动修复"
+        else:
+            badge = "需人工改单"
         rules = "".join(f"<li><code>{h(rule)}</code></li>" for rule in cause["ruleIds"])
         cards.append(
             f"""<article class="cause-card">

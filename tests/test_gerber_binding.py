@@ -90,3 +90,26 @@ class GerberBindingTests(unittest.TestCase):
                     data.replace(b"D03*", b"D01*")):
             with self.assertRaises(EvidenceError):
                 _flashes(bad)
+
+    def test_missing_pad_centers_or_layer_ids_cannot_pass_probe_binding(self):
+        c1_pad = dict(self.pcb["components"]["C1"]["padCenters"]["1"][0])
+        # Dropping centerX/centerY cleanly blocks binding instead of letting decoy probe pass.
+        pcb_no_xy = json.loads(json.dumps(self.pcb))
+        pcb_no_xy["components"]["C1"]["padCenters"] = {}
+        self.probe["pins"]["rows"][0][2] += 100
+        self.files[TOP] = self.files[TOP].replace(b"M02*", b"G01X2082800Y-912800D03*M02*")
+        no_xy = probe_checks([{"roles": _classify(name), "data": data}
+                              for name, data in self.files.items()], pcb_no_xy)
+        self.assertEqual(no_xy["GERBER-BOARD"][0], "unknown")
+
+        # Dropping layerId cleanly blocks binding instead of letting cross-side flash pass.
+        self.probe = json.loads(json.dumps(json.loads(zipfile.ZipFile(DEMO / "gerber.zip").read(PROBE))))
+        self.probe["pins"]["rows"][0][3] = "B"
+        pcb_no_layer = json.loads(json.dumps(self.pcb))
+        pcb_no_layer["components"]["C1"]["padCenters"]["1"][0] = {**c1_pad, "layerId": None}
+        self.files[BOTTOM] = zipfile.ZipFile(DEMO / "gerber.zip").read(BOTTOM).replace(
+            b"M02*", b"G01X1828800Y-912800D03*M02*",
+        )
+        no_layer = probe_checks([{"roles": _classify(name), "data": data}
+                                 for name, data in self.files.items()], pcb_no_layer)
+        self.assertEqual(no_layer["GERBER-BOARD"][0], "unknown")

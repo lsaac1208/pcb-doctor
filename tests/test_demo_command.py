@@ -110,6 +110,13 @@ class DemoCommandTests(unittest.TestCase):
             self.assertNotEqual(inside.returncode, 0)
             self.assertFalse(PROJECT_HTML.exists())
 
+            # Case-insensitive path alias (e.g. EXAMPLES/ on macOS) must also be rejected.
+            case_alias = ROOT / "EXAMPLES" / "demo-board" / "case-alias-leak.html"
+            self.assertFalse((BOARD / "case-alias-leak.html").exists())
+            alias_run = run_demo("--html-out", str(case_alias), cwd=folder)
+            self.assertNotEqual(alias_run.returncode, 0)
+            self.assertFalse((BOARD / "case-alias-leak.html").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

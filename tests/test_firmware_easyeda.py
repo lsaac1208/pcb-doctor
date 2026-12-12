@@ -315,6 +315,20 @@ class EasyEDAFirmwareTests(unittest.TestCase):
         self.assertIn("&lt;script&gt;alert(123456789)&lt;/script&gt;", html)
         self.assertNotIn(payload, html)
 
+    def test_spi_cs_shorted_to_another_bus_signal_fails(self):
+        self.manifest["buses"]["aux"] = {"type": "spi", "mcuPins": {"sck": "PB7", "miso": "PB6", "mosi": "3"}}
+        self.components["S2"] = part("S2", ("SCK", "clock"), ("MISO", "other"), ("MOSI", "aux_mosi"), ("CS", "data"))
+        self.components["MCU"]["pinInfoMap"]["3"] = {"number": "3", "name": "PB5", "net": "aux_mosi"}
+        self.components["MCU"]["pinInfoMap"]["4"] = {"number": "4", "name": "PA4", "net": "data"}
+        self.values["S2"] = ""
+        self.manifest["devices"].append({
+            "designator": "S2", "bus": "aux", "protocol": "spi",
+            "pins": {"sck": "SCK", "miso": "MISO", "mosi": "MOSI", "cs": "CS"},
+            "mcuCsPin": "4",
+        })
+        cs = findings(self.check())["FW-EEDA-BUS-S2-cs"]
+        self.assertEqual((cs["status"], cs["severity"]), ("fail", "critical"))
+
 
 class BadgeFirmwareReplayTests(unittest.TestCase):
     def test_swapped_bom_and_manifest_part_are_not_fitted_matches(self):

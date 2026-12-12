@@ -857,6 +857,78 @@ class ReportHtmlTests(unittest.TestCase):
         self.assertIn("R-ORDER-BOM-MISSING", page)
         self.assertIn("触发 2 条互锁拦截", page)
 
+    def test_other_variant_summary_partial_repair_and_coverage_stage_preserved(self):
+        report = {
+            "status": "fail",
+            "healthScore": 25,
+            "orderVerified": False,
+            "checks": [
+                {
+                    "id": "USBC-CC-B5",
+                    "ruleId": "R-USBC-CC",
+                    "status": "fail",
+                    "severity": "critical",
+                    "fixable": True,
+                    "target": {"designator": "R2"},
+                    "message": "R2 未装配。",
+                },
+                {
+                    "id": "PLACEMENT-OFFSET-R2",
+                    "ruleId": "R-PLACEMENT-COMPARE",
+                    "status": "fail",
+                    "severity": "critical",
+                    "fixable": False,
+                    "target": {"designator": "R2"},
+                    "message": "R2 坐标偏移 20 mm。",
+                },
+                {
+                    "id": "ORDER-TRACE",
+                    "ruleId": "R-ORDER-TRACE",
+                    "category": "order-review",
+                    "status": "fail",
+                    "severity": "critical",
+                    "fixable": False,
+                    "target": {},
+                    "message": "在给定候选中，两份文件共同符合 Basis，与所选目标不符。",
+                },
+                {
+                    "id": "ORDER-COVERAGE",
+                    "ruleId": "R-ORDER-COVERAGE",
+                    "category": "order-review",
+                    "status": "unknown",
+                    "severity": "critical",
+                    "fixable": False,
+                    "target": {},
+                    "message": "缺少 Gerber 归档。",
+                },
+            ],
+        }
+        causes = group_root_causes(report)
+        r2_cause = next(c for c in causes if c["designator"] == "R2")
+        self.assertEqual(r2_cause["repairScope"], "partial")
+        self.assertIn("R2 坐标偏移 20 mm。", r2_cause["explanation"])
+        order_cause = next(c for c in causes if c["kind"] == "order-conflict")
+        self.assertIn("两份文件共同符合 Basis", order_cause["explanation"])
+        self.assertEqual(order_cause["stages"], ["订单变体对照", "完整投板覆盖"])
+        coverage_only = group_root_causes({
+            "status": "unknown",
+            "checks": [{
+                "id": "ORDER-COVERAGE",
+                "ruleId": "R-ORDER-COVERAGE",
+                "category": "order-review",
+                "status": "unknown",
+                "severity": "critical",
+                "target": {},
+                "message": "缺少 Gerber 归档。",
+            }],
+        })
+        self.assertEqual(coverage_only[0]["stages"], ["完整投板覆盖"])
+        page = render_html_report(report)
+        self.assert_balanced(page)
+        self.assertIn("部分可自动修复（含需人工项）", page)
+        self.assertIn("两份文件共同符合 Basis", page)
+        self.assertIn("完整投板覆盖", page)
+
 
 if __name__ == "__main__":
     unittest.main()

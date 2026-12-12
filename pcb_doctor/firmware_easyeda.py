@@ -564,6 +564,10 @@ def _check_topology(topology, mcu, buses, devices, mcu_part=None):
                 if (cs["status"] == "pass"
                         and cs["evidence"]["mcuConnection"]["net"] in bus_nets.get(name, ())):
                     cs.update(status="fail", severity="critical", message="SPI 片选与总线信号共用网络。")
+                elif (cs["status"] == "pass"
+                      and any(cs["evidence"]["mcuConnection"]["net"] in other_nets
+                              for other_bus, other_nets in bus_nets.items() if other_bus != name)):
+                    cs.update(status="fail", severity="critical", message="SPI 片选与其他总线信号共用网络。")
                 # The same MCU output selects both devices even on separate SPI buses.
                 # Resolve pin aliases first, and include shorted outputs on the same net.
                 host = cs["evidence"]["mcuConnection"]

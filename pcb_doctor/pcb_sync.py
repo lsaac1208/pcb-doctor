@@ -18,6 +18,8 @@ PCB_RECORD_TYPES = {"LAYER", "COMPONENT", "ATTR", "PAD", "PAD_NET", "NET", "VIA"
 
 
 def _meta_wins(incoming_ticket, incoming_client, current_ticket, current_client, *, strict_tie=False):
+    if type(current_ticket) is int and type(incoming_ticket) is not int:
+        return False
     if type(incoming_ticket) is int and type(current_ticket) is int:
         if incoming_ticket != current_ticket:
             return incoming_ticket > current_ticket
@@ -64,6 +66,8 @@ def _pcb_records(path):
                         pcb_found, pcb_uuid = True, doc_uuid
                     continue
                 ticket = head.get("ticket")
+                if ticket is not None and type(ticket) is not int:
+                    raise ValueError("记录 ticket 必须为整数")
                 if kind == "DELETE_DOC":
                     target = _text(data.get("uuid")) if isinstance(data, dict) else ""
                     target = target or doc_uuid

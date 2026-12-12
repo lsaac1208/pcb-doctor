@@ -568,7 +568,7 @@ class PCBSyncTests(unittest.TestCase):
         self.append(
             log_line("ATTR", fp_attr_id, "null"),
             record("DOCHEAD", "J1-DEV", {"docType": "DEVICE", "uuid": J1_DEVICE}),
-            record("META", "META", {"attributes": {"Footprint": "eeeeeeee11111111"}}),
+            json.dumps({"type": "META", "id": "META", "ticket": 112360}) + "||" + json.dumps({"attributes": {"Footprint": "eeeeeeee11111111"}}) + "|",
         )
         meta_drift = parse_epcb2(self.board)["components"]["J1"]
         self.assertEqual(meta_drift["footprintUuid"], "eeeeeeee11111111")
@@ -579,7 +579,7 @@ class PCBSyncTests(unittest.TestCase):
 
         self.append(
             record("DOCHEAD", "J1-DEV", {"docType": "DEVICE", "uuid": J1_DEVICE}),
-            log_line("META", "META", "null"),
+            json.dumps({"type": "META", "id": "META", "ticket": 112361}) + "||null|",
         )
         cleared = parse_epcb2(self.board)["components"]["J1"]
         self.assertEqual(cleared["footprintUuid"], "")
@@ -587,6 +587,51 @@ class PCBSyncTests(unittest.TestCase):
         self.assertEqual((report["status"], report["exitCode"]), ("fail", 1))
         self.assertEqual([item["id"] for item in report["checks"]], ["PCB-SYNC-FOOTPRINT-J1"])
         self.assertEqual(report["checks"][0]["evidence"]["pcbFootprint"], "")
+
+    def test_non_int_and_unticketed_records_cannot_override_tickets_or_deletes(self):
+        pad = {"num": 1, "centerX": 10, "centerY": 5, "layerId": 1, "hole": None}
+        base = "\n".join((
+            record("DOCHEAD", "FP", {"docType": "FOOTPRINT", "uuid": "FP"}),
+            json.dumps({"type": "PAD", "id": "p", "ticket": 50}) + "||" + json.dumps(pad) + "|",
+            record("DOCHEAD", "PCB", {"docType": "PCB", "uuid": "PCB"}),
+            record("LAYER", "l", {"layerId": 1, "layerType": "TOP"}),
+            record("COMPONENT", "c", {"layerId": 1, "x": 100, "y": 50, "angle": 0}),
+            record("ATTR", "a", {"parentId": "c", "key": "Designator", "value": "R1"}),
+            record("ATTR", "f", {"parentId": "c", "key": "Footprint", "value": "FP"}),
+            record("PAD_NET", pad_record_id("c", "1", "p"), {"padNet": "GND"}),
+        ))
+        # Unticketed PAD cannot mutate ticket=50 num from 1 to 9.
+        self.board.write_text(
+            base + "\n" + record("DOCHEAD", "FP", {"docType": "FOOTPRINT", "uuid": "FP"})
+            + "\n" + record("PAD", "p", dict(pad, num=9)),
+            encoding="utf-8",
+        )
+        self.assertEqual(parse_epcb2(self.board)["components"]["R1"]["padCount"], 1)
+
+        # Float / non-int ticket must be rejected.
+        self.board.write_text(
+            base + "\n" + record("DOCHEAD", "FP", {"docType": "FOOTPRINT", "uuid": "FP"})
+            + "\n" + json.dumps({"type": "PAD", "id": "p", "ticket": 1.0}) + "||" + json.dumps(pad) + "|",
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(EvidenceError, "ticket"):
+            parse_epcb2(self.board)
+
+        # Unticketed PAD after integer DELETE_DOC cannot resurrect padCount=1.
+        self.board.write_text(
+            "\n".join((
+                record("DOCHEAD", "FP", {"docType": "FOOTPRINT", "uuid": "FP"}),
+                json.dumps({"type": "PAD", "id": "p", "ticket": 50}) + "||" + json.dumps(pad) + "|",
+                json.dumps({"type": "DELETE_DOC", "ticket": 200}) + "||{}|",
+                record("PAD", "p", pad),
+                record("DOCHEAD", "PCB", {"docType": "PCB", "uuid": "PCB"}),
+                record("COMPONENT", "c", {"layerId": 1, "x": 100, "y": 50, "angle": 0}),
+                record("ATTR", "a", {"parentId": "c", "key": "Designator", "value": "R1"}),
+                record("ATTR", "f", {"parentId": "c", "key": "Footprint", "value": "FP"}),
+            )),
+            encoding="utf-8",
+        )
+        self.assertEqual(parse_epcb2(self.board)["components"]["R1"]["padCount"], 0)
 
 
 if __name__ == "__main__":

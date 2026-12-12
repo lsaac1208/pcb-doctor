@@ -316,20 +316,18 @@ def read_json(path):
 
 
 def _demo_board():
-    root = Path(__file__).resolve().parents[1]
-    board = root / "examples" / "demo-board"
-    if not board.is_dir():
-        raise EvidenceError("找不到 examples/demo-board。请在 PCB Doctor 源码根目录运行 demo。")
-    return root, board
+    candidates = [Path(__file__).resolve().parents[1], Path.cwd()]
+    for root in candidates:
+        board = root / "examples" / "demo-board"
+        if board.is_dir():
+            return root, board
+    raise EvidenceError("找不到 examples/demo-board。请在 PCB Doctor 源码根目录运行 demo。")
 
 
 def _path_inside(destination, root) -> bool:
-    try:
-        target = Path(destination).resolve()
-        base = Path(root).resolve()
-    except (OSError, RuntimeError) as exc:
-        raise EvidenceError(f"无法解析输出路径：{exc}") from exc
-    return target == base or base in target.parents
+    from pcb_doctor.preorder import _inside_project
+
+    return _inside_project(Path(destination), Path(root))
 
 
 def _demo_case(report):

@@ -16,12 +16,12 @@ _HIT = re.compile(rb"X([+-]?\d+\.\d+)Y([+-]?\d+\.\d+)(?:G85X([+-]?\d+\.\d+)Y([+-
 
 
 def layer_label(payload):
-    match = _LAYER.search(payload[:2048])
+    match = _LAYER.search(payload[:65536])
     return match[1].decode("ascii", "replace").strip() if match else ""
 
 
 def coordinate_scale(data):
-    header = data[:2048]
+    header = data[:65536]
     fmt = _FORMAT.search(header)
     if (not fmt or b"%MOMM*%" not in header or b"G04 EasyEDA Pro " not in header
             or b"Scale: 100 percent, Rotated: No, Reflected: No" not in header
@@ -44,10 +44,109 @@ def _commands(data):
             continue
         extended = data[i] == ord("%")
         end = data.find(b"%" if extended else b"*", i + 1)
-        if end < 0 or (extended and data[end - 1] != ord("*")):
+        if end < 0:
             raise EvidenceError("Gerber 指令未结束")
-        yield extended, data[i + 1:end - 1] if extended else data[i:end]
+        if extended:
+            payload = data[i + 1:end].rstrip(b" \t\r\n")
+            if not payload.endswith(b"*"):
+                raise EvidenceError("Gerber 指令未结束")
+            yield True, payload[:-1]
+        else:
+            yield False, data[i:end]
         i = end + 1
+
+
+def _macro_value(expr, params):
+    """Evaluate a pure Gerber macro arithmetic expression (+ - * / unary +/- and $n)."""
+    tokens = re.findall(rb"\$\d+|(?:\d+(?:\.\d*)?|\.\d+)|[+\-*/()]|\S", expr.replace(b"x", b"*").replace(b"X", b"*"))
+    if not tokens:
+        raise ValueError("空宏表达式")
+    pos = [0]
+
+    def peek():
+        return tokens[pos[0]] if pos[0] < len(tokens) else None
+
+    def parse_expr():
+        val = parse_term()
+        while peek() in (b"+", b"-"):
+            op = tokens[pos[0]]
+            pos[0] += 1
+            rhs = parse_term()
+            val = val + rhs if op == b"+" else val - rhs
+        return val
+
+    def parse_term():
+        val = parse_factor()
+        while peek() in (b"*", b"/"):
+            op = tokens[pos[0]]
+            pos[0] += 1
+            rhs = parse_factor()
+            if op == b"*":
+                val = val * rhs
+            else:
+                if rhs == 0:
+                    raise ValueError("除以零")
+                val = val / rhs
+        return val
+
+    def parse_factor():
+        tok = peek()
+        if tok == b"+":
+            pos[0] += 1
+            return parse_factor()
+        if tok == b"-":
+            pos[0] += 1
+            return -parse_factor()
+        if tok == b"(":
+            pos[0] += 1
+            val = parse_expr()
+            if peek() != b")":
+                raise ValueError("括号不闭合")
+            pos[0] += 1
+            return val
+        if tok is not None and tok.startswith(b"$"):
+            pos[0] += 1
+            idx = int(tok[1:]) - 1
+            return params[idx] if 0 <= idx < len(params) else 0.0
+        if tok is not None and re.fullmatch(rb"\d+(?:\.\d*)?|\.\d+", tok):
+            pos[0] += 1
+            return float(tok)
+        raise ValueError("不支持的宏表达式记号")
+
+    result = parse_expr()
+    if pos[0] != len(tokens) or not math.isfinite(result):
+        raise ValueError("宏表达式未结束或非有限")
+    return result
+
+
+def _macro_has_area(primitives, params):
+    for part in primitives:
+        fields = [item.strip() for item in part.split(b",")]
+        try:
+            nums = [_macro_value(item, params) for item in fields]
+        except ValueError:
+            continue
+        if not nums:
+            continue
+        code = int(nums[0])
+        if code == 1 and len(nums) >= 5 and nums[1] != 0 and nums[2] > 0:
+            return True
+        if code in (2, 20) and len(nums) >= 7 and nums[1] != 0 and nums[2] > 0:
+            return True
+        if code in (21, 22) and len(nums) >= 6 and nums[1] != 0 and nums[2] > 0 and nums[3] > 0:
+            return True
+        if code == 5 and len(nums) >= 6 and nums[1] != 0 and nums[2] >= 3 and nums[5] > 0:
+            return True
+        if code == 4 and len(nums) >= 9 and nums[1] != 0:
+            n_pts = int(nums[2])
+            coords = nums[3:3 + 2 * (n_pts + 1)]
+            if n_pts >= 3 and len(coords) >= 6:
+                xs, ys = coords[0::2], coords[1::2]
+                if max(xs) > min(xs) and max(ys) > min(ys):
+                    return True
+        if code in (6, 7) and len(nums) >= 4 and nums[3] > 0:
+            return True
+    return False
 
 
 def _aperture_id(match, macros):
@@ -60,13 +159,23 @@ def _aperture_id(match, macros):
         if (not dimensions or len(values) < dimensions
                 or any(not 0 < float(v) < math.inf for v in values[:dimensions])):
             raise EvidenceError("Gerber 光圈类型或尺寸无效")
+        nums = [float(v) for v in values]
+        if shape == b"C" and len(nums) >= 2 and not 0 <= nums[1] < nums[0]:
+            raise EvidenceError("Gerber 圆形光圈孔径无效")
+        if shape in (b"R", b"O") and len(nums) >= 3 and not 0 <= nums[2] < min(nums[0], nums[1]):
+            raise EvidenceError("Gerber 光圈孔径无效")
+        if shape == b"P":
+            if nums[1] < 3 or (len(nums) >= 4 and not 0 <= nums[3] < nums[0]):
+                raise EvidenceError("Gerber 多边形光圈参数无效")
+    elif not _macro_has_area(macros[shape], [float(v) for v in values]):
+        raise EvidenceError("Gerber 光圈宏缺少有效正面积图元")
     return int(identifier)
 
 
 def parse_gerber(data, *, collect_flashes=False, require_flash=False):
     """Validate absolute, dark RS-274X in order. Return distinct D03 locations in file units."""
     fmt = units = selected = region = drawn = flashed = ended = False
-    apertures, macros, flashes = set(), set(), set()
+    apertures, macros, flashes = set(), {}, set()
     x = y = None
     for extended, cmd in _commands(data):
         if not extended and cmd.startswith(b"G04"):
@@ -76,13 +185,13 @@ def parse_gerber(data, *, collect_flashes=False, require_flash=False):
         if extended:
             if cmd.startswith(b"AM"):
                 name, sep, body = cmd[2:].partition(b"*")
-                # KiCad emits primitive-0 text comments inside macro definitions.
-                primitives = [part.strip() for part in body.split(b"*") if not part.strip().startswith(b"0 ")]
+                # KiCad emits primitive-0 text comments and multi-line newlines inside macro definitions.
+                primitives = [part.strip() for part in body.split(b"*") if part.strip() and not part.strip().startswith(b"0 ")]
                 if (not sep or not primitives or not re.fullmatch(rb"[A-Za-z_.$][\w.$-]*", name)
                         or name in macros or name in (b"C", b"R", b"O", b"P")
                         or any(not re.fullmatch(rb"[\d$.,xX=+\-/()\s]+", part) for part in primitives)):
                     raise EvidenceError("Gerber 光圈宏无效或不受支持")
-                macros.add(name)
+                macros[name] = primitives
                 continue
             if b"*" in cmd:
                 raise EvidenceError("Gerber 扩展指令含未支持的组合")
@@ -128,7 +237,7 @@ def parse_gerber(data, *, collect_flashes=False, require_flash=False):
                 raise EvidenceError("Gerber 起始坐标不完整")
             if move[4] == b"2":
                 continue
-            if not selected:
+            if not region and not selected:
                 raise EvidenceError("Gerber 绘图前缺少光圈选择")
             drawn = True
             if move[4] == b"3":

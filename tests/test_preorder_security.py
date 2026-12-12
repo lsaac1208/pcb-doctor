@@ -55,6 +55,16 @@ class PreorderSecurityTests(unittest.TestCase):
             else:
                 self.assertEqual(report["rootCauses"], [])
 
+    def test_easyeda_marker_beyond_2kb_still_enforces_copper_flashes(self):
+        from pcb_doctor.preorder import _ROLE_ORDER, _role_check
+
+        spec = next(s for s in _ROLE_ORDER if s[0] == "top-cu")
+        padded = (b"G04 " + b"x" * 2500 + b"*\n"
+                  + b"G04 Layer: TopLayer*\nG04 EasyEDA Pro v4.1.105*\n"
+                  + b"%FSLAX45Y45*%\n%MOMM*%\n%ADD10C,0.25*%\nD10*\nX0Y0D02*\nX1000Y0D01*\nM02*\n")
+        report = _role_check(spec, [{"name": "Gerber_TopLayer.GTL", "roles": {"top-cu"}, "data": padded}])
+        self.assertEqual(report["status"], "fail")
+
     def test_root_causes_group_dnp_evidence_without_rescoring(self):
         report = run_preorder(load("r2-dnp.json"), project_path=PROJECT,
                               cpl_path=DEMO / "cpl-basis-utf16.csv", gerber_path=DEMO / "gerber.zip")

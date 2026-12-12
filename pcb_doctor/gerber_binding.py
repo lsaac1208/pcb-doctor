@@ -82,21 +82,27 @@ def _bind_centers(probe, pcb):
     """Match each numbered pad separately, including repeated numbers and plated holes."""
     conflicts, bound = set(), {}
     for ref, item in pcb["components"].items():
-        for number, centers in item.get("padCenters", {}).items():
-            if number not in item["pads"]:
-                continue
+        if is_process_mark(ref, item):
+            continue
+        pad_centers = item.get("padCenters") or {}
+        for number in item["pads"]:
             key = f"{ref}_{number}"
+            centers = pad_centers.get(number) or ()
+            expected_count = item["padInstances"].get(number, len(centers))
+            if not centers or len(centers) != expected_count:
+                raise EvidenceError(f"{ref}.{number} 缺少完整的 PCB 焊盘中心坐标，无法核验飞针与外层铜绑定")
+            if any(c.get("layerId") not in (1, 2, 12) for c in centers):
+                raise EvidenceError(f"{ref}.{number} 缺少有效的 PCB 焊盘面别，无法核验飞针与外层铜绑定")
             instances = sorted(probe[3].get(key, ()))
-            known_layers = all(c.get("layerId") in (1, 2, 12) for c in centers)
             expected, actual = [], []
             for center in centers:
-                layer = center.get("layerId")
+                layer = center["layerId"]
                 if layer in (1, 2) and item["layerType"] == "BOTTOM":
                     layer = 3 - layer
-                expected.append((center["x"], center["y"], layer if known_layers else 0))
+                expected.append((center["x"], center["y"], layer))
             for position, layers in instances:
                 layer = {("T",): 1, ("B",): 2, ("T", "B"): 12}[layers]
-                actual.append((*position, layer if known_layers else 0))
+                actual.append((*position, layer))
             matches = match_indices(expected, actual)
             if len(matches) != len(expected) or len(matches) != len(actual):
                 conflicts.add(key)

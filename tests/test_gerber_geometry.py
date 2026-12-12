@@ -5,7 +5,7 @@ import unittest
 import zipfile
 
 from pcb_doctor import EvidenceError
-from pcb_doctor.gerber_geometry import _compare, compare_outline, compare_plated
+from pcb_doctor.gerber_geometry import _compare, compare_outline, compare_plated, parse_gerber
 from pcb_doctor.pcb_sync import inspect_project_pcb
 from pcb_doctor.preorder import check_gerber_archive
 
@@ -95,3 +95,24 @@ class NativeGeometryTests(unittest.TestCase):
         report = check_gerber_archive(DEMO / "gerber.zip", pcb_data=pcb)
         self.assertEqual(report["status"], "unknown")
         self.assertEqual([c["id"] for c in report["checks"] if c["status"] != "pass"], ["GERBER-PTH"])
+
+    def test_kicad_multiline_macro_and_region_without_aperture_pass_while_zero_area_fails(self):
+        multiline = (b"%FSLAX46Y46*%\n%MOMM*%\n"
+                     b"%AMRoundRect*\n0 RoundRect comment*\n4,1,4,-1,-1,1,-1,1,1,-1,1,-1,-1,0*\n%\n"
+                     b"%ADD10RoundRect*%\nD10*\nX0Y0D03*\nM02*\n")
+        self.assertEqual(parse_gerber(multiline, collect_flashes=True, require_flash=True), {(0, 0)})
+
+        region_first = (b"%FSLAX46Y46*%\n%MOMM*%\n%ADD10C,0.2*%\n"
+                        b"G36*\nX0Y0D02*\nX1000Y0D01*\nX1000Y1000D01*\nG37*\nM02*\n")
+        self.assertEqual(parse_gerber(region_first), set())
+
+        # Zero-area macro and full-hole circular apertures cannot be flashed.
+        for bad in (b"%FSLAX46Y46*%\n%MOMM*%\n%AMZ*1,1,0,0,0*%\n%ADD10Z*%\nD10*\nX0Y0D03*\nM02*\n",
+                    b"%FSLAX46Y46*%\n%MOMM*%\n%ADD10C,0.2X0.2*%\nD10*\nX0Y0D03*\nM02*\n"):
+            with self.subTest(bad=bad), self.assertRaises(EvidenceError):
+                parse_gerber(bad, collect_flashes=True, require_flash=True)
+
+        # Verify demo-board paste and document layers parse cleanly with region outlines before D10.
+        with zipfile.ZipFile(DEMO / "gerber.zip") as raw:
+            for layer_name in ("Gerber_TopPasteMaskLayer.GTP", "Gerber_DocumentLayer.GDL"):
+                self.assertEqual(parse_gerber(raw.read(layer_name)), set())
