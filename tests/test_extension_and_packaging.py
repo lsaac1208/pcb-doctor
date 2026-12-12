@@ -254,13 +254,13 @@ class ExtensionAndPackagingTests(unittest.TestCase):
         data = parse_toml(PYPROJECT.read_text(encoding="utf-8"))
         project = data["project"]
         self.assertEqual(project["name"], "pcb-doctor")
-        self.assertEqual(project["version"], "0.6.1")
+        self.assertEqual(project["version"], "0.6.2")
         self.assertEqual(project["requires-python"], ">=3.9")
-        self.assertEqual(project["license"], {"text": "MIT"})
+        self.assertEqual(project["license"], "MIT")
         self.assertEqual(project["dependencies"], [])
         self.assertEqual(project["scripts"]["pcb-doctor"], "pcb_doctor.__main__:main")
         self.assertEqual(project["scripts"]["pcb-doctor-mcp"], "pcb_doctor.mcp_server:main")
-        self.assertEqual(data["build-system"]["requires"], ["setuptools>=61.0"])
+        self.assertEqual(data["build-system"]["requires"], ["setuptools>=77.0.3"])
         self.assertEqual(data["build-system"]["build-backend"], "setuptools.build_meta")
         self.assertEqual(data["project"]["urls"]["Homepage"], GITHUB)
         self.assertEqual(data["project"]["urls"]["Repository"], GITHUB)
@@ -306,7 +306,7 @@ class ExtensionAndPackagingTests(unittest.TestCase):
                 manifest = json.loads(archive.read("extension.json"))
                 source = archive.read("dist/index.js").decode("utf-8")
             self.assertEqual(manifest["name"], "pcb-doctor-ext")
-            self.assertEqual(manifest["version"], "0.6.1")
+            self.assertEqual(manifest["version"], "0.6.2")
             self.assertEqual(manifest["engines"]["eda"], ">=2.2.0")
             self.assertIn("orderCheck", register_fns(manifest))
             self.assertEqual(manifest["license"], "MIT")
@@ -384,7 +384,7 @@ global.eda = {
     process.exit(5);
   }
   const about = api.about();
-  if (about.indexOf('0.6.1') < 0 || about.indexOf('https://github.com/lsaac1208/pcb-doctor') < 0 || about.indexOf('#嘉立创EDA AI生态热身赛') < 0) {
+  if (about.indexOf('0.6.2') < 0 || about.indexOf('https://github.com/lsaac1208/pcb-doctor') < 0 || about.indexOf('#嘉立创EDA AI生态热身赛') < 0) {
     process.exit(6);
   }
   const exported = await api.exportSnapshot();

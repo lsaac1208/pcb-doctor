@@ -20,13 +20,13 @@
 }(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
 
-  var VERSION = '0.6.1';
+  var VERSION = '0.6.2';
   var SCHEMA = 'pcb-doctor/easyeda-assembly/v1';
   var HOMEPAGE = 'https://github.com/lsaac1208/pcb-doctor';
   var TOPIC = '#嘉立创EDA AI生态热身赛';
   var RD_OHMS = 5100;
   var SCOPE_NOTE = '界面内快速体检检查当前有效导出状态（原理图 .enet 与默认装配 BOM）。变体 .evar 深度交叉与隔离修复请使用导出快照 + CLI/MCP。';
-  var POWER_PIN = /^V_?(?:DD[A-Z0-9_]*|CC[A-Z0-9_]*|IN[0-9]*|BUS|BAT)|\+?\d+(?:V\d+|(?:\.\d+)?V)$/;
+  var POWER_PIN = /^(?:V_?(?:DD[A-Z0-9_]*|CC[A-Z0-9_]*|IN[0-9]*|BUS|BAT)|\+?\d+(?:V\d+|(?:\.\d+)?V))$/;
   var GROUND_PIN = /^(?:[ADP]?GND|VSS[A-Z0-9]*)(?:[0-9]+)?$/;
   var BOM_FIELDS = ['Value', 'Footprint', 'Manufacturer Part', 'Supplier Part'];
 
@@ -42,7 +42,7 @@
   }
 
   function indexComponents(netlist) {
-    var components = {};
+    var components = Object.create(null);
     var order = [];
     var source = netlist && netlist.components;
     if (!source || typeof source !== 'object') {
@@ -103,11 +103,13 @@
             i += 1;
           } else {
             quoted = false;
+            if (i + 1 < line.length && line.charAt(i + 1) !== delimiter) return [];
           }
         } else {
           current += ch;
         }
       } else if (ch === '"') {
+        if (current) return [];
         quoted = true;
       } else if (ch === delimiter) {
         cells.push(current);
@@ -116,6 +118,7 @@
         current += ch;
       }
     }
+    if (quoted) return [];
     cells.push(current);
     return cells;
   }
@@ -132,15 +135,22 @@
     if (!body.length) return { error: '缺少 BOM 导出证据' };
     var delimiter = body[0].indexOf('\t') >= 0 ? '\t' : ',';
     var header = splitCsvLine(body[0], delimiter);
-    var columns = {};
-    for (var c = 0; c < header.length; c++) columns[header[c]] = c;
+    var columns = Object.create(null);
+    var seen = Object.create(null);
+    for (var c = 0; c < header.length; c++) {
+      var title = header[c].trim().toLowerCase();
+      if (!title || seen[title]) return { error: 'BOM 列名缺失或重复' };
+      seen[title] = true;
+      columns[header[c]] = c;
+    }
     var required = ['Designator', 'Quantity'].concat(BOM_FIELDS);
     for (var r = 0; r < required.length; r++) {
       if (!Object.prototype.hasOwnProperty.call(columns, required[r])) {
         return { error: 'BOM 缺少位号、数量或器件标识列' };
       }
     }
-    var items = {};
+    var items = Object.create(null);
+    var usedRefs = Object.create(null);
     for (var rowIndex = 1; rowIndex < body.length; rowIndex++) {
       var cells = splitCsvLine(body[rowIndex], delimiter);
       if (cells.length !== header.length) return { error: 'BOM 行缺少必需字段或列数与表头不匹配' };
@@ -161,7 +171,9 @@
       }
       for (var refIndex = 0; refIndex < refs.length; refIndex++) {
         var ref = refs[refIndex];
-        if (Object.prototype.hasOwnProperty.call(items, ref)) return { error: 'BOM 位号重复：' + ref };
+        if (!/^[A-Za-z][A-Za-z0-9_-]*$/.test(ref)) return { error: 'BOM 位号无效' };
+        if (usedRefs[ref.toLowerCase()]) return { error: 'BOM 位号重复：' + ref };
+        usedRefs[ref.toLowerCase()] = true;
         items[ref] = fields;
       }
     }
@@ -214,6 +226,7 @@
     return {
       Footprint: asText(props.FootprintName).replace(/^\s+|\s+$/g, ''),
       Value: asText(props.Value).replace(/^\s+|\s+$/g, ''),
+      'Manufacturer Part': asText(props['Manufacturer Part']).trim(),
       'Supplier Part': asText(props['Supplier Part']).replace(/^\s+|\s+$/g, '')
     };
   }
@@ -248,10 +261,52 @@
     return found;
   }
 
+  function ccNetwork(indexed, effective, ground) {
+    var graph = Object.create(null);
+    var supply = Object.create(null);
+    indexed.order.forEach(function (ref) {
+      if (!effective[ref]) return;
+      var part = indexed.byRef[ref];
+      var pins = pinList(part);
+      pins.forEach(function (pin) {
+        if (/^(?:VBUS(?:[_-]?\d+)?|VCC|VDD|VDDIO)$/i.test(pin.name)) supply[pin.net] = true;
+      });
+      if (!/^R\d+[A-Z0-9]*$/.test(ref) || pins.length !== 2 || !pins[0].net || !pins[1].net) return;
+      var row = effective[ref];
+      var zero = resistorOhms(row.Value) === 0;
+      if (!row.Value && !part.props.Value && samePart(row, bomFields(part.props))) {
+        var label = asText(part.props['LCSC Part Name']);
+        var values = label.match(/\d+(?:\.\d+)?\s*[kK]?[ΩΩ]/g) || [];
+        zero = values.length === 1 && resistorOhms(values[0]) === 0;
+      }
+      if (!zero) return;
+      pins.forEach(function (pin, i) {
+        if (!graph[pin.net]) graph[pin.net] = [];
+        graph[pin.net].push(pins[1 - i].net);
+      });
+    });
+    return function (start, other) {
+      var pending = [start];
+      var seen = Object.create(null);
+      for (var i = 0; i < pending.length; i++) {
+        var net = pending[i];
+        if (seen[net]) continue;
+        seen[net] = true;
+        var label = net.toUpperCase();
+        if (net === other || net === ground || supply[net] || GROUND_PIN.test(label) ||
+            POWER_PIN.test(label.split(/[_/-]/)[0]) ||
+            /^(?:[ADPI]?V_?(?:DD|CC|OUT|IN|BUS|BAT)[A-Z0-9]*(?:[_-][A-Z0-9]+)*|(?:LDO|REG|BUCK|BOOST|PMIC)[_-]?OUT(?:[_-][A-Z0-9]+)*)$/.test(label)) return true;
+        (graph[net] || []).forEach(function (next) { pending.push(next); });
+      }
+      return false;
+    };
+  }
+
   function usbChecks(indexed, basis, effective, connector, ground) {
     var checks = [];
     var resistors = between(indexed, 'R');
     var connectors = connectorRefs(indexed, connector);
+    var shorted = ccNetwork(indexed, effective, ground);
     for (var i = 0; i < connectors.length; i++) {
       var ref = connectors[i];
       var record = indexed.byRef[ref];
@@ -281,10 +336,6 @@
       for (var g = 0; g < pins.length; g++) {
         if (pins[g].name.toUpperCase() === 'GND' && pins[g].net === ground) grounded = true;
       }
-      var ccNets = {};
-      ccNets[cc[0][0].net] = true;
-      ccNets[cc[1][0].net] = true;
-      var tied = Object.keys(ccNets).length === 1;
       for (var pinIndex = 0; pinIndex < cc.length; pinIndex++) {
         var pin = cc[pinIndex][0];
         var role = pin.name.toUpperCase();
@@ -299,12 +350,12 @@
         var candidates = fitted.length ? fitted : all;
         var status;
         var message;
-        if (!grounded) {
+        if (!pin.net || shorted(pin.net, cc[1 - pinIndex][0].net)) {
+          status = 'fail';
+          message = role + ' 未接独立网络，可能悬空或与电源、地、另一 CC 导通。';
+        } else if (!grounded) {
           status = 'unknown';
           message = '接口的 GND 引脚无法与 ' + ground + ' 对应。';
-        } else if (tied || !pin.net || pin.net === ground) {
-          status = 'fail';
-          message = 'CC 引脚未连接独立受电网络，可能悬空、对地短接或与另一 CC 相连。';
         } else if (candidates.length !== 1) {
           status = 'fail';
           message = role + ' 对地找到 ' + candidates.length + ' 个分立电阻，需要一个独立下拉。';
@@ -332,7 +383,8 @@
           } else if (partValue == null || netValue == null || !supplier) {
             status = 'unknown';
             message = resistor + ' 的阻值或料号缺少可核验的记录。';
-          } else if (partValue !== netValue || supplier !== netFields['Supplier Part']) {
+          } else if (partValue !== netValue || supplier !== netFields['Supplier Part'] ||
+                     part['Manufacturer Part'] !== netFields['Manufacturer Part']) {
             status = 'fail';
             message = resistor + ' 的阻值或料号与网表不一致。';
           } else if (partValue !== RD_OHMS) {
@@ -433,9 +485,12 @@
       var ref = refs[i];
       var record = indexed.byRef[ref];
       var props = record.props;
-      if (props['Convert to PCB'] !== 'yes' || props['Add into BOM'] !== 'yes') continue;
       var fields = bomFields(props);
       var messages = [];
+      if (props['Convert to PCB'] !== 'yes' || props['Add into BOM'] !== 'yes') {
+        if (!basis[ref] && !effective[ref]) continue;
+        messages.push('网表装配标志与 BOM 冲突');
+      }
       if (!Object.prototype.hasOwnProperty.call(basis, ref)) messages.push('基础 BOM 缺少该位号');
       if (!Object.prototype.hasOwnProperty.call(effective, ref)) messages.push('当前导出 BOM 缺少该位号');
       var sources = [['basisBom', basis], ['effectiveBom', effective]];
@@ -443,7 +498,7 @@
         var bom = sources[s][1];
         if (!Object.prototype.hasOwnProperty.call(bom, ref)) continue;
         var drifted = [];
-        var names = ['Footprint', 'Value', 'Supplier Part'];
+        var names = BOM_FIELDS;
         for (var n = 0; n < names.length; n++) {
           if (bom[ref][names[n]] !== fields[names[n]]) drifted.push(names[n]);
         }
@@ -966,35 +1021,77 @@
     return '';
   }
 
+  var CPL_ROLES = {
+    ref: /^(designator|refdes|reference|位号|元件位号|器件位号|参考位号)$/,
+    x: /^(midx|centerx|centrex|posx|positionx|中心x|中间x|x坐标|坐标x|x)$/,
+    y: /^(midy|centery|centrey|posy|positiony|中心y|中间y|y坐标|坐标y|y)$/,
+    layer: /^(layer|side|tb|图层|层|板层|面)$/,
+    rotation: /^(rotation|rot|orientation|angle|旋转角度|旋转|角度|方向)$/,
+    footprint: /^(footprint|package|pattern|封装)$/
+  };
+
+  function compact(text) {
+    return text.toLowerCase().replace(/[\s_\-./\\]+/g, '');
+  }
+
+  function cplMeasure(value, headerUnit) {
+    var m = value.match(/^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*(mm|mil|inch|in)?$/i);
+    if (!m || !isFinite(Number(m[1]))) return null;
+    var unit = (m[2] || '').toLowerCase().replace(/^in$/, 'inch');
+    if (unit && headerUnit && headerUnit !== unit) return null;
+    return unit || headerUnit || '';
+  }
+
   function parseCpl(rawText) {
     if (typeof rawText !== 'string') return { error: '贴片坐标格式损坏' };
-    if (rawText.charCodeAt(0) === 0xfeff) rawText = rawText.slice(1);
-    var lines = rawText.split(/\r?\n/);
-    var body = [];
-    for (var i = 0; i < lines.length; i++) {
-      if (lines[i].replace(/\s/g, '')) body.push(lines[i]);
-    }
+    var body = rawText.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/).filter(function (line) { return line.trim(); });
     if (!body.length) return { error: '缺少贴片坐标' };
     var delimiter = body[0].indexOf('\t') >= 0 ? '\t' : ',';
     var header = splitCsvLine(body[0], delimiter);
-    var designatorCol = -1;
+    var cols = Object.create(null);
+    var units = {};
+    var roles = Object.keys(CPL_ROLES);
     for (var c = 0; c < header.length; c++) {
-      if (String(header[c] || '').replace(/^\s+|\s+$/g, '') === 'Designator') designatorCol = c;
+      var name = compact(header[c].replace(/[(（][^)）]*[)）]/g, ''));
+      for (var k = 0; k < roles.length; k++) {
+        var role = roles[k];
+        if (!CPL_ROLES[role].test(name)) continue;
+        if (cols[role] !== undefined) return { error: '贴片坐标存在重复列 ' + header[c] };
+        cols[role] = c;
+        if (role === 'x' || role === 'y') {
+          var match = header[c].match(/[(（]\s*(mm|mil|inch|in)\s*[)）]/i);
+          if (/[(（]/.test(header[c]) && !match) return { error: '贴片中心单位不明确' };
+          if (match) units[role] = match[1].toLowerCase().replace(/^in$/, 'inch');
+        }
+      }
     }
-    if (designatorCol < 0) return { error: '贴片坐标缺少 Designator 列' };
+    if (['ref', 'x', 'y', 'layer', 'rotation'].some(function (key) { return cols[key] === undefined; })) {
+      return { error: '贴片坐标需要位号、中心 X/Y、面别和旋转角' };
+    }
     var refs = [];
-    var seen = {};
+    var seen = Object.create(null);
+    var footprints = Object.create(null);
     for (var row = 1; row < body.length; row++) {
-      var cells = splitCsvLine(body[row], delimiter);
+      var cells = splitCsvLine(body[row], delimiter).map(function (text) { return text.trim(); });
       if (cells.length !== header.length) return { error: '贴片坐标第 ' + (row + 1) + ' 行列数与表头不匹配' };
-      var ref = String(cells[designatorCol] == null ? '' : cells[designatorCol]).replace(/^\s+|\s+$/g, '');
-      if (!ref) return { error: '贴片坐标第 ' + (row + 1) + ' 行位号为空' };
-      if (seen[ref]) return { error: '贴片坐标位号重复：' + ref };
+      var ref = cells[cols.ref];
+      if (!/^[A-Za-z][A-Za-z0-9_-]*$/.test(ref) || seen[ref]) {
+        return { invalid: ref || '?', error: '贴片坐标位号无效或重复 ' + ref };
+      }
       seen[ref] = true;
+      var x = cplMeasure(cells[cols.x], units.x);
+      var y = cplMeasure(cells[cols.y], units.y);
+      var rotation = cells[cols.rotation].match(/^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*(?:°|deg(?:rees)?)?$/i);
+      var side = compact(cells[cols.layer]);
+      if (x === null || y === null || (x && y && x !== y) || !rotation || !isFinite(Number(rotation[1])) ||
+          !/^(t|top|toplayer|front|fcu|顶|顶层|正面|b|bot|bottom|bottomlayer|back|bcu|底|底层|背面)$/.test(side)) {
+        return { invalid: ref, error: ref + ' 的中心坐标、单位、面别或旋转角无效' };
+      }
+      if (cols.footprint !== undefined) footprints[ref] = cells[cols.footprint];
       refs.push(ref);
     }
     if (!refs.length) return { error: '贴片坐标没有任何器件' };
-    return { refs: refs };
+    return { refs: refs, footprints: footprints };
   }
 
   function lookupPrimitiveIds(netlist, designators) {
@@ -1018,6 +1115,8 @@
     refs.sort();
     return {
       schema: 'pcb-doctor/order-mixup/v1',
+      scope: 'assembly-and-cpl-format',
+      orderVerified: false,
       version: VERSION,
       classification: classification,
       status: status,
@@ -1046,12 +1145,32 @@
     var effective = parseBom(effectiveText.text);
     var order = parseBom(orderText.text);
     var cpl = parseCpl(cplText.text);
+    if (cpl.invalid && !basis.error && !effective.error && !order.error) {
+      return mixupResult('invalid', 'fail', cpl.error + '。', [cpl.invalid],
+                         lookupPrimitiveIds(input.netlist, [cpl.invalid]));
+    }
     if (basis.error || effective.error || order.error || cpl.error) {
       var broken = basis.error || effective.error || order.error || cpl.error;
       return mixupResult('unknown', 'unknown', broken + '。发单文件或当前变体 BOM 格式损坏。', []);
     }
     var disagree = assemblyAgrees(basis.items, effective.items, omitted.list);
     if (disagree) return mixupResult('unknown', 'unknown', disagree + '。', []);
+    if (input.netlist) {
+      try {
+        var indexed = indexComponents(input.netlist);
+        var mismatch = Object.keys(basis.items).some(function (ref) {
+          var record = indexed.byRef[ref];
+          return !record || record.props['Add into BOM'] !== 'yes' || record.props['Convert to PCB'] !== 'yes' ||
+            !samePart(basis.items[ref], bomFields(record.props));
+        }) || indexed.order.some(function (ref) {
+          var props = indexed.byRef[ref].props;
+          return props['Add into BOM'] === 'yes' && props['Convert to PCB'] === 'yes' && !basis.items[ref];
+        });
+        if (mismatch) return mixupResult('unknown', 'unknown', '基础 BOM 与所给网表不一致，请重新取证。', []);
+      } catch (error) {
+        return mixupResult('unknown', 'unknown', '无法核验所给网表，' + error.message, []);
+      }
+    }
 
     var blocking = [];
     var seen = {};
@@ -1079,7 +1198,11 @@
       }
     }
     for (var p = 0; p < cpl.refs.length; p++) {
-      if (!Object.prototype.hasOwnProperty.call(effective.items, cpl.refs[p])) block(cpl.refs[p]);
+      var cplRef = cpl.refs[p];
+      if (!effective.items[cplRef] ||
+          (cpl.footprints[cplRef] !== undefined && cpl.footprints[cplRef] !== effective.items[cplRef].Footprint)) {
+        block(cplRef);
+      }
     }
     var fitted = Object.keys(effective.items);
     for (var f = 0; f < fitted.length; f++) {
@@ -1090,7 +1213,7 @@
       return mixupResult(
         'target',
         'pass',
-        '发单 BOM 与贴片坐标和当前变体一致，没有残留不装配位号，也没有混入另一版本器件。',
+        '发单 BOM 与所给装配基准一致，贴片表位号和字段格式通过。未与 PCB 对照中心、面别和旋转，未核验 Gerber。',
         [],
         []
       );
@@ -1118,7 +1241,8 @@
   }
 
   function classificationLabel(classification) {
-    if (classification === 'target') return '与当前变体一致';
+    if (classification === 'target') return '与所给装配基准一致';
+    if (classification === 'invalid') return '贴片表数据异常';
     if (classification === 'mixed') return '混包';
     return '无法判断';
   }
@@ -1184,6 +1308,7 @@
         cplText: input.cplText != null ? input.cplText : input.cpl,
         omittedRefs: input.omittedRefs
       };
+      var defaultAssembly = false;
       var needBom = payload.orderBom == null || payload.orderBom === '';
       var needCpl = payload.cplText == null || payload.cplText === '';
       if (needBom || needCpl) {
@@ -1196,7 +1321,10 @@
             var bom = await readFileText(bomFile, '默认装配 BOM');
             payload.netlist = JSON.parse(await readFileText(netlistFile, '原理图网表'));
             if (payload.basisBom == null) payload.basisBom = bom;
-            if (payload.effectiveBom == null) payload.effectiveBom = bom;
+            if (payload.effectiveBom == null) {
+              payload.effectiveBom = bom;
+              defaultAssembly = true;
+            }
             if (!Array.isArray(payload.omittedRefs)) payload.omittedRefs = [];
           } catch (error) { /* 画布证据缺失时仍引导选择文件或走 CLI。 */ }
         }
@@ -1218,6 +1346,7 @@
         return mixupResult('unknown', 'unknown', guide, []);
       }
       var report = checkOrderMixup(payload);
+      if (defaultAssembly) report.message = '本次以编辑器默认导出的 BOM 为基准，未确认所选变体。' + report.message;
       showInformation(formatMixup(report), 'PCB Doctor 核对发单混包');
       if (report.blockingDesignators.length) await selectBlocking(report);
       return report;

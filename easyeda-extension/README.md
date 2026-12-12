@@ -33,13 +33,13 @@ python3 easyeda-extension/build_eext.py --out /tmp/pcb-doctor-ext.eext
 ## 四个菜单
 
 - **一键首板快速体检**：读取当前原理图 `.enet`（`eda.sch_ManufactureData.getNetlistFile('schematic', 'JLCEDA')`）和默认装配 BOM（`getBomFile('assembly', 'csv')`），在插件内检查 USB-C CC1/CC2 的独立 5.1 kΩ 下拉、有源 IC 去耦，以及 BOM 位号 / 封装 / 取值 / 立创料号是否与网表一致。弹窗给出结论和健康度。存在阻断位号时，会尝试 `eda.sch_SelectControl.doSelectPrimitives` 选中对应图元；接口不可用或调用失败时只保留弹窗结果。
-- **核对发单混包**：读取当前有效 BOM 和 `omittedRefs`（调用方或画布能提供时），再让你选择待下单 BOM 与贴片坐标。文本兼容逗号和 TAB，以及 UTF-8 和 UTF-16。离线函数 `checkOrderMixup` 把订单文件判成 `target`（与当前变体一致）、`mixed`（发单 BOM 或 CPL 残留已声明不装配的位号，或混入另一版本器件）或 `unknown`（文件没给全、格式损坏）。发现阻断位号时同样尝试高亮定位。宿主没有文件选择框，或这次没选文件时，弹窗会说明改走「导出取证快照」再使用 CLI / MCP。
+- **核对发单混包**会提示选择发单 BOM 和 CPL，支持逗号或 TAB 分隔的 UTF-8 / UTF-16 文件。核对位号、数量、取值、封装、厂商型号与立创料号，并校验 CPL 的中心坐标、单位、面别和角度格式。`target` 表示与所给装配基准一致，`mixed` 表示装配内容冲突，`invalid` 表示坐标数据无效。文件缺失、列名重复或证据不足时返回 `unknown`。有冲突时会尝试高亮位号。
 - **导出取证快照 JSON（供 CLI / MCP 复验）**：把网表、当前 BOM、`getAssemblyVariantsConfigs()` 和 EDA 版本组装成 `pcb-doctor/easyeda-assembly/v1`，经 `eda.sys_FileSystem.saveFile` 存到本地。PCB 视图下会再询问是否调用 `eda.pcb_ManufactureData.getPickAndPlaceFile('cpl', 'csv')` 保存贴片坐标。
-- **关于 PCB Doctor**：显示 v0.6.1、开源地址 `https://github.com/lsaac1208/pcb-doctor` 和话题 `#嘉立创EDA AI生态热身赛`。
+- **关于 PCB Doctor**：显示 v0.6.2、开源地址 `https://github.com/lsaac1208/pcb-doctor` 和话题 `#嘉立创EDA AI生态热身赛`。
 
 ## 和 CLI / MCP 的边界
 
-界面里的快速体检只看**当前有效导出**。它不解析 `.evar`，也不做隔离写回。嘉立创 EDA 4.1.105 上把故障变体直接交给 `getBomFile` 并不可靠，所以插件故意不在界面里假装完成了变体交叉。
+界面默认使用本次导出的基础 BOM。`getAssemblyVariantsConfigs()` 返回候选列表，不能证明当前 BOM 对应其中哪个变体。离线调用 `checkOrderMixup` 时可显式传入 `effectiveBom` 和 `omittedRefs`。扩展不解析 `.evar`，未对照 PCB 位置和 Gerber，`orderVerified` 始终为 `false`。需要确认整单时，使用 CLI 的 `pre-order --require-full` 或 MCP 的 `require_full=true`。
 
 需要变体差集、健康度门禁或隔离修复时，先导出快照，再在仓库里运行：
 
