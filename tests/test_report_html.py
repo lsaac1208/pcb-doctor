@@ -683,6 +683,137 @@ class ReportHtmlTests(unittest.TestCase):
         self.assertIn("10k &amp; 5%", page)
         self.assertIn("R9&lt;0&gt;", page)
 
+    def test_root_cause_dedup_partial_score_and_release_gate(self):
+        page = render_html_report({
+            "status": "fail",
+            "healthScore": 25,
+            "orderVerified": False,
+            "orderFiles": {},
+            "checks": [
+                {
+                    "id": "bom",
+                    "ruleId": "R-ORDER-BOM-MISSING",
+                    "status": "fail",
+                    "severity": "critical",
+                    "category": "order-bom",
+                    "target": {"designator": "R2"},
+                    "message": "待上传 BOM 缺少 R2。",
+                },
+                {
+                    "id": "dnp",
+                    "ruleId": "R-CPL-DNP",
+                    "status": "fail",
+                    "severity": "critical",
+                    "category": "cpl",
+                    "target": {"designator": "R2"},
+                    "message": "R2 残留在贴片坐标。",
+                },
+                {
+                    "id": "sync",
+                    "ruleId": "R-CPL-SYNC",
+                    "status": "fail",
+                    "severity": "critical",
+                    "category": "cpl",
+                    "target": {"designator": "R2"},
+                    "message": "贴片坐标含幽灵位号 R2。",
+                },
+                {
+                    "id": "cc",
+                    "ruleId": "R-USBC-CC",
+                    "status": "fail",
+                    "severity": "critical",
+                    "category": "usb-c-power",
+                    "target": {"designator": "R1"},
+                    "message": "R1 下拉不一致。",
+                },
+            ],
+        })
+        self.assert_balanced(page)
+        self.assertIn('id="root-cause-summary"', page)
+        self.assertLess(page.index('id="root-cause-summary"'), page.index('id="overview"'))
+        self.assertIn("禁止投板 · orderVerified: 否", page)
+        self.assertEqual(page.count("触发 3 条互锁拦截"), 1)
+        self.assertIn("位号 <code>R2</code>", page)
+        self.assertIn("触发 1 条互锁拦截", page)
+        self.assertIn("R-ORDER-BOM-MISSING", page)
+        self.assertIn("R-CPL-DNP", page)
+        self.assertIn("R-CPL-SYNC", page)
+        self.assertIn("影响阶段：", page)
+        self.assertIn("需人工改单", page)
+
+        partial = render_html_report({
+            "status": "pass",
+            "healthScore": 100,
+            "orderVerified": False,
+            "orderFiles": {},
+            "checks": [{
+                "id": "ok",
+                "ruleId": "R-BOM-SYNC",
+                "status": "pass",
+                "severity": "info",
+                "target": {"designator": "R1"},
+                "message": "一致。",
+            }],
+        })
+        self.assertIn("100 (局部)", partial)
+        self.assertIn('data-health="100"', partial)
+        self.assertIn("局部核验 · 整单未核验", partial)
+        self.assertIn('class="partial-caution"', partial)
+        self.assertIn('class="badge badge-unknown">PARTIAL', partial)
+        self.assertIn("局部通过，整单未核验", partial)
+        self.assertNotIn('class="gauge-band">通过区间', partial)
+
+        cleared = render_html_report({
+            "status": "pass",
+            "healthScore": 100,
+            "orderVerified": True,
+            "orderFiles": {},
+            "checks": [{
+                "id": "ok",
+                "ruleId": "R-BOM-SYNC",
+                "status": "pass",
+                "severity": "info",
+                "target": {"designator": "R1"},
+                "message": "一致。",
+            }],
+        })
+        self.assertIn("允许投板 · orderVerified: 是", cleared)
+        self.assertIn("发单核验通过", cleared)
+        self.assertNotIn("100 (局部)", cleared)
+        self.assertNotIn('class="partial-caution"', cleared)
+
+    def test_provided_root_causes_escape_html(self):
+        page = render_html_report({
+            "status": "fail",
+            "healthScore": 10,
+            "orderVerified": False,
+            "rootCauses": [{
+                "designator": PAYLOAD,
+                "ruleIds": ["R-ORDER-BOM-MISSING", "R-CPL-DNP"],
+                "stages": ["发单 BOM"],
+                "explanation": "<img src=x onerror=alert(1)>",
+                "repairable": False,
+            }],
+            "checks": [{
+                "id": "ignored",
+                "ruleId": "R-USBC-CC",
+                "status": "fail",
+                "severity": "critical",
+                "target": {"designator": "R9"},
+                "message": "这条检查不应再单独成卡。",
+            }],
+        })
+        self.assert_balanced(page)
+        self.assert_offline(page)
+        self.assertNotIn(PAYLOAD, page)
+        self.assertNotIn("<img", page.lower())
+        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", page)
+        self.assertIn("&lt;img", page)
+        self.assertEqual(page.count("触发 2 条互锁拦截"), 1)
+        self.assertNotIn("位号 <code>R9</code>", page)
+        self.assertEqual(page.count("<script"), 3)
+        self.assertEqual(page.count("</script>"), 3)
+
 
 if __name__ == "__main__":
     unittest.main()

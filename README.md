@@ -8,6 +8,19 @@
 
 PCB Doctor 将嘉立创 EDA 专业版工程与待上传文件逐项比对，指出冲突的位号、引脚、网络和文件行号。AI Agent 可以通过 MCP 请求核验和修复预览。判定由本地规则完成，授权写入只在隔离副本上进行。
 
+在源码根目录可以直接跑这两条。`demo` 退出码 `0` 只表示命令跑完：混包案例本身是 `fail`。
+
+```sh
+python3 -B -m pcb_doctor demo
+python3 -B -m pcb_doctor pre-order examples/demo-board/basis.json --require-full \
+  --project 'examples/demo-board/project/PCB Doctor USB-C Power Demo.eprj3' \
+  --bom examples/demo-board/bom-basis.csv \
+  --cpl examples/demo-board/cpl-basis-utf16.csv \
+  --gerber examples/demo-board/gerber.zip
+```
+
+`examples/demo-board/` 的实物打样和通电对比还没做。`.eext` 在嘉立创 EDA 桌面里的点击导入也还没录屏。离线命令通过，不能写成已经回板或已经在桌面扩展里点过导入。
+
 - **当前源码为 v0.6.2**。历史版本请使用对应标签的说明。详见 [核验范围与回归方法](docs/verification-0.6.2.md)。
 - **运行环境**为 Python 3.9+。核心 CLI 和 11 个 MCP 工具使用同一套 Python 规则，嘉立创原生检查只需标准库。桌面扩展用 JavaScript 做快速检查。实机取证需要嘉立创 EDA 专业版。
 - **参赛赛道**为工具生态赛道，`#嘉立创EDA AI生态热身赛` / `#嘉立创EDA CLI API AI硬件开发工具生态热身赛`。
@@ -35,7 +48,11 @@ python3 -B -m pcb_doctor pre-order examples/demo-board/basis.json --require-full
 
 > 截图来自早期版本。当前字段和检查数量以本地生成的报告为准。
 
-## 自动化流程如何判断结果
+**用于发单核验时启用 `--require-full`，或在 MCP 传入 `"require_full": true`**。只有 `orderVerified=true` 才能得到 `pass`。默认模式可单独检查部分文件，缺少发单 BOM 时即使局部检查得到 100 分也不能确认订单。独立的已批准参考 CPL 可通过 `--reference-cpl` 添加。候选对照只说明装配内容是否匹配，无法证明文件来自哪次历史导出。
+
+Gerber 绑定支持带 `FlyingProbeTesting.json` 的嘉立创原生导出，使用未旋转、未镜像、未缩放的毫米外层铜文件。核对器件位置、引脚网络、内铜序号、外层 D03 焊盘中心、受支持的板框与开槽、镀通孔中心、孔径和槽长。缺少对应证据时无法确认整单。该检查未验证全部铜形、走线、非金属化孔、长槽方向、阻抗或上电功能，仍需执行 EDA DRC 和实物验证。
+
+## 怎么读 status、completeness 与 orderVerified
 
 | 字段 | 含义 |
 | --- | --- |
@@ -43,10 +60,6 @@ python3 -B -m pcb_doctor pre-order examples/demo-board/basis.json --require-full
 | `completeness` | 设计、PCB、实际发单 BOM、实际 CPL 和 Gerber 五个阶段均有输入时为 `full`。有输入也可能核验失败。 |
 | `orderVerified` | 五项齐全且全部检查通过，PCB 放置、层叠、板框、镀通孔、飞针表与外层铜焊盘中心的对照也通过时才为 `true`。 |
 | `verificationScope` 与 `missingStages` | 分别列出检查范围和未提供的阶段。`orderFiles` 保存所读发单文件的 SHA-256。 |
-
-**用于发单核验时启用 `--require-full`，或在 MCP 传入 `"require_full": true`**。只有 `orderVerified=true` 才能得到 `pass`。默认模式可单独检查部分文件，缺少发单 BOM 时即使局部检查得到 100 分也不能确认订单。独立的已批准参考 CPL 可通过 `--reference-cpl` 添加。候选对照只说明装配内容是否匹配，无法证明文件来自哪次历史导出。
-
-Gerber 绑定支持带 `FlyingProbeTesting.json` 的嘉立创原生导出，使用未旋转、未镜像、未缩放的毫米外层铜文件。核对器件位置、引脚网络、内铜序号、外层 D03 焊盘中心、受支持的板框与开槽、镀通孔中心、孔径和槽长。缺少对应证据时无法确认整单。该检查未验证全部铜形、走线、非金属化孔、长槽方向、阻抗或上电功能，仍需执行 EDA DRC 和实物验证。
 
 ## 官方四层板的固件清单核验
 

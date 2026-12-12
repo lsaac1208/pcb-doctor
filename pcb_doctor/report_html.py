@@ -136,6 +136,7 @@ def render_html_report(report_data: dict, diff_data: dict | None = None) -> str:
         "</head>\n<body>\n",
         render_header(model),
         "<main>\n",
+        render_root_cause(model),
         render_overview(model),
         render_order_scope(report_data),
         render_diff(model),
@@ -203,7 +204,223 @@ def build_view(report_data: dict, diff_data: dict | None) -> dict:
                         verdict="发单核验尚不完整")
         elif verified:
             view["statusWord"] = "发单核验通过"
+    if verified_release(report, status):
+        gate_text, gate_tone = "允许投板 · orderVerified: 是", "good"
+    elif status == "pass":
+        gate_text, gate_tone = "局部核验 · 整单未核验", "warn"
+    else:
+        gate_text, gate_tone = "禁止投板 · orderVerified: 否", "bad"
+    partial_score = report.get("orderVerified") is False and status == "pass" and score is not None
+    if partial_score:
+        if view["tone"] == "tone-good":
+            view["tone"] = "tone-warn"
+        if view["band"] == "通过区间":
+            view["band"] = "仅统计已检查项目"
+    view["partialScore"] = partial_score
+    view["healthDisplay"] = f"{score} (局部)" if partial_score else view["healthText"]
+    view["releaseGate"] = {"text": gate_text, "tone": gate_tone}
+    view["rootCauses"] = group_root_causes(report, checks)
     return view
+
+
+def verified_release(report: dict, status: str) -> bool:
+    return report.get("orderVerified") is True and status == "pass"
+
+
+_CAUSE_PLAIN = {
+    "R-ORDER-BOM-MISSING": "发单 BOM 缺少该位号",
+    "R-ORDER-BOM-EXTRA": "发单 BOM 多出该位号",
+    "R-ORDER-BOM-DRIFT": "发单 BOM 的物料属性与目标装配不一致",
+    "R-CPL-DNP": "贴片坐标仍残留声明不装配的器件",
+    "R-CPL-SYNC": "贴片坐标与有效装配 BOM 不一致",
+    "R-USBC-CC": "USB-C CC 下拉与目标装配不一致",
+    "R-ORDER-TRACE": "BOM 与贴片坐标分别符合不同候选变体",
+}
+
+_STAGE_PREFIXES = (
+    ("R-ORDER-BOM", "发单 BOM"),
+    ("R-ORDER-TRACE", "订单变体对照"),
+    ("R-ORDER-INTENT", "场景意图"),
+    ("R-ORDER-SHIPMENT", "发单意图"),
+    ("R-ORDER-", "发单核验"),
+    ("R-CPL-", "贴片坐标"),
+    ("R-GERBER", "Gerber"),
+    ("R-USBC", "原理图审查"),
+    ("R-PWR", "原理图审查"),
+    ("R-BOM", "原理图审查"),
+    ("R-EVAR", "装配变体"),
+    ("R-BUS", "原理图审查"),
+    ("R-I2C", "原理图审查"),
+    ("R-XTAL", "原理图审查"),
+    ("R-MCU", "原理图审查"),
+    ("R-LED", "原理图审查"),
+    ("R-PCB", "PCB 同步"),
+)
+
+
+def group_root_causes(report, checks=None) -> list:
+    """Deduplicate blocking checks into one card per designator or order conflict.
+
+    ``rootCauses`` wins when the report already supplies a list of objects.
+    Otherwise non-passing checks are grouped by ``target.designator``.
+    """
+    source = report if isinstance(report, dict) else {}
+    provided = source.get("rootCauses") if "rootCauses" in source else None
+    if isinstance(provided, list) and all(isinstance(item, dict) for item in provided):
+        return [normalize_provided_cause(item) for item in provided]
+    normalized = checks if isinstance(checks, list) else normalize_checks(source.get("checks"))
+    return causes_from_checks(normalized)
+
+
+def causes_from_checks(checks: list) -> list:
+    groups = []
+    index = {}
+    for check in checks:
+        if not isinstance(check, dict) or check.get("status") == "pass":
+            continue
+        key = cause_key(check)
+        slot = index.get(key)
+        if slot is None:
+            slot = {
+                "kind": key[0] if key[0] in ("designator", "order-conflict") else "rule",
+                "designator": check.get("designator") or "",
+                "label": check.get("ruleId") or check.get("title") or "未命名检查",
+                "ruleIds": [],
+                "stages": [],
+                "messages": [],
+                "repairable": False,
+                "blocking": False,
+            }
+            index[key] = slot
+            groups.append(slot)
+        rule = check.get("ruleId") or ""
+        if rule and rule not in slot["ruleIds"]:
+            slot["ruleIds"].append(rule)
+        stage = stage_label(check)
+        if stage and stage not in slot["stages"]:
+            slot["stages"].append(stage)
+        message = check.get("message") or ""
+        if message and message not in slot["messages"]:
+            slot["messages"].append(message)
+        if check.get("fixable") is True or check.get("repairable") is True:
+            slot["repairable"] = True
+        if check.get("status") == "fail":
+            slot["blocking"] = True
+    return [finish_cause(item) for item in groups]
+
+
+def cause_key(check: dict):
+    designator = check.get("designator") or ""
+    if designator:
+        return ("designator", designator)
+    rule = check.get("ruleId") or ""
+    category = check.get("category") or ""
+    if rule.startswith("R-ORDER") or category == "order-review":
+        return ("order-conflict", "order")
+    return ("rule", rule or check.get("id") or check.get("title") or "check")
+
+
+def stage_label(check: dict) -> str:
+    rule = check.get("ruleId") or ""
+    for prefix, label in _STAGE_PREFIXES:
+        if rule.startswith(prefix):
+            return label
+    category = check.get("category") or ""
+    return {
+        "order-bom": "发单 BOM",
+        "order-review": "订单变体对照",
+        "gerber-pack": "Gerber",
+        "usb-c-power": "原理图审查",
+        "usb-c": "原理图审查",
+        "bom-consistency": "原理图审查",
+        "assembly-variant": "装配变体",
+    }.get(category, "已执行检查")
+
+
+def finish_cause(item: dict) -> dict:
+    rule_ids = list(item["ruleIds"])
+    cause = {
+        "kind": item["kind"],
+        "designator": item["designator"],
+        "label": item["label"],
+        "ruleIds": rule_ids,
+        "stages": list(item["stages"]),
+        "explanation": explain_cause(item["designator"], rule_ids, item["messages"]),
+        "repairable": item["repairable"] is True,
+        "blocking": item["blocking"] is True,
+        "count": len(rule_ids) or 1,
+    }
+    return cause
+
+
+def explain_cause(designator: str, rule_ids: list, messages: list) -> str:
+    bits = []
+    for rule in rule_ids:
+        text = _CAUSE_PLAIN.get(rule)
+        if text and text not in bits:
+            bits.append(text)
+    if bits:
+        head = f"位号 {designator}：" if designator else ""
+        return head + "；".join(bits) + "。请先统一这一处装配决定，再重导对应文件。"
+    unique = []
+    for message in messages:
+        if message and message not in unique:
+            unique.append(message)
+    return " ".join(unique) or "存在未通过检查。"
+
+
+def normalize_provided_cause(item: dict) -> dict:
+    target = item.get("target") if isinstance(item.get("target"), dict) else {}
+    designator = textify(item.get("designator") or target.get("designator"), fallback="")
+    raw_rules = item.get("ruleIds")
+    if raw_rules is None:
+        raw_rules = item.get("rules", item.get("failedRuleIds"))
+    if raw_rules is None and item.get("ruleId"):
+        raw_rules = [item.get("ruleId")]
+    if isinstance(raw_rules, str):
+        raw_rules = [raw_rules]
+    rule_ids = []
+    if isinstance(raw_rules, list):
+        for rule in raw_rules:
+            text = textify(rule, fallback="")
+            if text and text not in rule_ids:
+                rule_ids.append(text)
+    raw_stages = item.get("stages", item.get("affectedStages"))
+    if isinstance(raw_stages, str):
+        raw_stages = [raw_stages]
+    stages = []
+    if isinstance(raw_stages, list):
+        for stage in raw_stages:
+            text = textify(stage, fallback="")
+            if text and text not in stages:
+                stages.append(text)
+    repairable = item.get("repairable")
+    if repairable is None:
+        repairable = item.get("fixable") is True
+    explanation = textify(
+        item.get("explanation") or item.get("message") or item.get("summary"),
+        fallback="",
+    )
+    if not explanation:
+        explanation = explain_cause(designator, rule_ids, [])
+    kind = "designator" if designator else "order-conflict"
+    if item.get("kind") in ("designator", "order-conflict", "rule") and not designator:
+        kind = item["kind"]
+    status = textify(item.get("status"), fallback="")
+    blocking = status != "unknown"
+    count = len(rule_ids) or as_int(item.get("count")) or 1
+    label = textify(item.get("label") or item.get("title"), fallback="") or (rule_ids[0] if rule_ids else "订单冲突")
+    return {
+        "kind": kind if designator or kind == "order-conflict" else "rule",
+        "designator": designator,
+        "label": label,
+        "ruleIds": rule_ids,
+        "stages": stages,
+        "explanation": explanation,
+        "repairable": repairable is True,
+        "blocking": blocking,
+        "count": count,
+    }
 
 
 def normalize_summary(raw, checks: list) -> dict:
@@ -535,6 +752,49 @@ def render_header(model: dict) -> str:
 """
 
 
+def render_root_cause(model: dict) -> str:
+    gate = model["releaseGate"]
+    cards = []
+    for cause in model["rootCauses"]:
+        heading = cause_heading(cause)
+        stages = "、".join(cause["stages"]) if cause["stages"] else "未标注"
+        badge = "可自动修复" if cause["repairable"] else "需人工改单"
+        rules = "".join(f"<li><code>{h(rule)}</code></li>" for rule in cause["ruleIds"])
+        cards.append(
+            f"""<article class="cause-card">
+  <h2>{heading}</h2>
+  <p class="cause-explain">{h(cause["explanation"])}</p>
+  <p class="cause-stages">影响阶段：{h(stages)}</p>
+  <p class="repair-badge">{badge}</p>
+  <ul class="cause-rules">{rules}</ul>
+</article>"""
+        )
+    if cards:
+        extra = ""
+    elif model["status"] == "pass":
+        extra = '<p class="cause-empty">没有未通过检查。</p>'
+    else:
+        extra = '<p class="cause-empty">有未通过项，详见下方诊断明细。</p>'
+    return f"""<section id="root-cause-summary" class="root-cause" aria-label="投板结论与根因">
+  <p class="release-gate release-{h(gate["tone"])}">{h(gate["text"])}</p>
+  {''.join(cards)}
+  {extra}
+</section>
+"""
+
+
+def cause_heading(cause: dict) -> str:
+    count = int(cause["count"])
+    prefix = "阻断根因" if cause.get("blocking") else "未核验项"
+    if cause["kind"] == "designator" and cause["designator"]:
+        subject = f'位号 <code>{h(cause["designator"])}</code>'
+    elif cause["kind"] == "order-conflict":
+        subject = "订单冲突"
+    else:
+        subject = f'<code>{h(cause["label"])}</code>'
+    return f"{prefix}：{subject}（触发 {count} 条互锁拦截）"
+
+
 def render_overview(model: dict) -> str:
     summary = model["summary"]
     kpis = [
@@ -552,7 +812,12 @@ def render_overview(model: dict) -> str:
         <p class="kpi-foot">{h(foot)}</p>
       </article>"""
         )
-    score_label = f"健康度 {model['healthText']}"
+    score_label = f"健康度 {model['healthDisplay']}"
+    score_class = "gauge-score is-partial" if model["partialScore"] else "gauge-score"
+    caution = (
+        '<p class="partial-caution">这是局部分数，整单未核验，不能据此投板。</p>'
+        if model["partialScore"] else ""
+    )
     return f"""<section id="overview" class="overview" aria-label="核心指标">
   <article class="gauge-card {h(model['tone'])}">
     <div class="gauge-stack" role="img" aria-label="{h(score_label)}">
@@ -561,11 +826,12 @@ def render_overview(model: dict) -> str:
         <circle class="gauge-value" cx="60" cy="60" r="{GAUGE_RADIUS}" transform="rotate(-90 60 60)" style="stroke-dasharray:{model['gaugeCirc']};stroke-dashoffset:{model['gaugeOffset']}"></circle>
       </svg>
       <div class="gauge-copy">
-        <p class="gauge-score">{h(model['healthText'])}</p>
+        <p class="{score_class}">{h(model['healthDisplay'])}</p>
         <p class="gauge-unit">健康度</p>
       </div>
     </div>
     <p class="gauge-band">{h(model['band'])}</p>
+    {caution}
     <p class="verdict">{h(model['verdict'])}</p>
     <p class="gauge-meta" data-health="{h(model['healthText'] if model['healthScore'] is not None else '')}">未通过 {int(summary['failed'])} · 合计 {int(summary['totalChecks'])}</p>
   </article>
@@ -1398,6 +1664,40 @@ h3 { font-size: 16px; }
 .meta dt { color: var(--muted); font-size: 11px; }
 .meta dd { margin: 2px 0 0; font-size: 13px; overflow-wrap: anywhere; }
 main { padding-bottom: 28px; }
+.root-cause { margin-top: 18px; display: grid; gap: 12px; }
+.release-gate { margin: 0; padding: 12px 14px; border-radius: 14px; font-size: 18px; font-weight: 720; }
+.release-bad { background: var(--bad-bg); color: var(--bad); }
+.release-warn { background: var(--warn-bg); color: var(--warn); }
+.release-good { background: var(--good-bg); color: var(--good); }
+.cause-card {
+  background: var(--surface);
+  border: 1px solid var(--bad);
+  border-radius: 18px;
+  padding: 14px 16px;
+  box-shadow: var(--shadow);
+}
+.cause-card h2 { margin: 0 0 8px; font-size: 18px; }
+.cause-explain, .cause-stages, .cause-empty { margin: 6px 0; }
+.repair-badge {
+  display: inline-block;
+  margin-top: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--warn-bg);
+  color: var(--warn);
+  font-size: 12px;
+  font-weight: 650;
+}
+.cause-rules { margin: 8px 0 0; padding-left: 18px; }
+.partial-caution {
+  margin: 10px 0 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--warn-bg);
+  color: var(--warn);
+  font-weight: 650;
+}
+.gauge-score.is-partial { font-size: 28px; letter-spacing: -0.03em; }
 .overview {
   display: grid;
   grid-template-columns: 260px 1fr;
@@ -1656,7 +1956,7 @@ main { padding-bottom: 28px; }
   }
   .no-print, .skip { display: none !important; }
   .topbar { position: static; }
-  .check, .action, .kpi, .gauge-card { break-inside: avoid; }
+  .check, .action, .kpi, .gauge-card, .cause-card { break-inside: avoid; }
   [data-check][hidden] { display: block !important; }
   #check-empty { display: none !important; }
   body { background: #fff; }

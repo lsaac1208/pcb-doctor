@@ -4,7 +4,7 @@
 
 给 G5.1 用：邀请不看源码的硬件工程师，按 10 分钟任务卡跑完无 EDA 的任务 1 和任务 2，并把退出码留在 GitHub Issue 里。话题用 `#嘉立创EDA AI生态热身赛`。
 
-本文命令在 macOS、`Python 3.9.6`、仓库根目录实测。默认套件是零依赖核心测试：`python3 -B -W always -m unittest discover -s tests -v`。本机没有安装可选的 `.[firmware]`（`devicetree`、`pyelftools`），依赖它们的固件用例会跳过。这次末行是 `Ran 213 tests`、`OK (skipped=19)`；这 19 项都是可选固件测试。装上 `python3 -m pip install -e '.[firmware]'` 后再跑同一条 discover，才会执行它们。别人克隆时以他自己终端里的 `Ran N tests` 为准，不要背数字。历史基线 `45e5681` 曾是 `Ran 76 tests`、`OK`。
+本文命令在 macOS、`Python 3.9.6`、仓库根目录实测。默认套件是零依赖核心测试：`python3 -B -W always -m unittest discover -s tests -v`。本机没有安装可选的 `.[firmware]`（`devicetree`、`pyelftools`）时，依赖它们的固件用例会跳过。装上 `python3 -m pip install -e '.[firmware]'` 后再跑同一条 discover，才会执行它们。请把你终端里的 `Ran N tests` 和 `OK` 那一行原样贴上，不要背固定次数。
 
 本机没有安装 PowerShell（`pwsh` 不存在）。下面的 PowerShell 写法是任务卡里的替换规则，退出码来自对应的 macOS 命令，不是 pwsh 实测。
 
@@ -28,7 +28,7 @@ PCB Doctor 正在为嘉立创 EDA 工具生态热身赛征集外部试用。它�
 案例投稿：https://github.com/lsaac1208/pcb-doctor/issues/new?template=case-submission.yml
 Skill：https://github.com/lsaac1208/pcb-doctor/blob/main/SKILL.md
 
-维护者本机这次的默认零依赖套件是 `Ran 213 tests`、`OK (skipped=19)`。跳过的 19 项是还没安装 `.[firmware]` 的固件测试，不是失败。历史 `45e5681` 基线曾是 76 项 OK。你只需粘贴自己的 Ran N tests 那一行。
+请粘贴你自己的 `Ran N tests` 与 `OK` 那一行。没装 `.[firmware]` 时跳过的是可选固件测试，不是失败。不要改成某一版写死的次数。
 
 USB-C 故障变体 audit 的预期是退出码 1、healthScore 75、定位 J1.B5 / R2。用基础 BOM 冒充故障 BOM 的预期是退出码 2、status unknown。这些数字来自维护者本机，若你的输出不同，请原样贴上，不要改成跟我们一样。
 
@@ -96,9 +96,17 @@ python3 --version
 python3 -B -m unittest discover -s tests -v
 ```
 
-本次 `python3 --version` 输出 `Python 3.9.6`，退出码 `0`。上面这条 `unittest` 在未安装 `.[firmware]` 时末行是 `Ran 213 tests`、`OK (skipped=19)`（`python3 -B -W always -m unittest discover -s tests -v` 同样全过，无 `ResourceWarning`）。跳过项是可选固件测试。秒数会变，核对 `OK` 和你自己的 `Ran N tests`。
+本次 `python3 --version` 输出 `Python 3.9.6`，退出码 `0`。`unittest` 是否通过，以你终端末尾的 `Ran N tests` 和 `OK` 为准（`python3 -B -W always -m unittest discover -s tests -v` 同样看这两行）。没装 `.[firmware]` 时跳过的是可选固件测试。秒数会变，不要背固定的测试条数。
 
 ```sh
+python3 -B -m pcb_doctor demo >/tmp/pcb-task1-demo.json
+echo "demo exit=$?"
+python3 -B -m pcb_doctor pre-order examples/demo-board/basis.json --require-full \
+  --project 'examples/demo-board/project/PCB Doctor USB-C Power Demo.eprj3' \
+  --bom examples/demo-board/bom-basis.csv \
+  --cpl examples/demo-board/cpl-basis-utf16.csv \
+  --gerber examples/demo-board/gerber.zip >/tmp/pcb-task1-preorder.json
+echo "pre-order exit=$?"
 python3 -B scripts/pcb_doctor.py audit examples/usb-c-cc/basis.json --connector J1 >/tmp/pcb-task1-basis.json
 echo "basis exit=$?"
 python3 -B scripts/pcb_doctor.py audit examples/usb-c-cc/r2-dnp.json --connector J1 >/tmp/pcb-task1-r2.json
@@ -106,6 +114,8 @@ echo "usbc-audit exit=$?"
 python3 -B scripts/pcb_doctor.py audit examples/power-mcu/faulty.json >/tmp/pcb-task1-power.json
 echo "power-audit exit=$?"
 ```
+
+本次 `demo exit=0`。JSON 的 `mixedCase` 是 `fail`、健康度 `50`、`orderVerified` 为 false、`classification` 为 `mixed`，失败位号含 `R2`；`healthyCase` 是 `pass` / `100` / `orderVerified` true。本次 `pre-order exit=0`，健康 BOM 加 `--require-full` 的结果是 `pass` / `100` / `orderVerified` true。
 
 本次退出码：`basis exit=0`，`usbc-audit exit=1`，`power-audit exit=1`。对应健康度：`100`、`75`、`55`。故障变体的失败项是 `USBC-CC-B5`，位号 `R2`，引脚 `J1.B5`，消息为「R2 未出现在目标 BOM，CC2 下拉无法装配。」电源树故障夹具同时有三条 fail：`C1` 耐压 `6.3 V` 低于 `7.5 V`，`C3` 在目标 BOM 中缺失，`U2` 的 Footprint 与 Supplier Part 和网表不一致。电源树目录没有 `.eprj3`。
 
@@ -168,7 +178,7 @@ python3 -B scripts/demo_mcp_client.py --framing content-length --json >/tmp/pcb-
 echo "demo-json exit=$?"
 ```
 
-本次两条退出码都是 `0`。文本模式会打印 11 个工具（含 `pcb_doctor_firmware_easyeda` 与 `pcb_doctor_firmware_check`）、`J1.B5 → R2`、PCB 网络漂移（原理图 `GND`，PCB `CC2`）和贴片坐标 `DNP 泄漏 R2`。三道门禁的状态都是 `fail`，健康度是 `75`、`75`、`50`。这是门禁结论，不是客户端崩溃。`initialize` 横幅返回 `pcb-doctor 0.6.1`。
+本次两条退出码都是 `0`。文本模式会打印 11 个工具（含 `pcb_doctor_firmware_easyeda` 与 `pcb_doctor_firmware_check`）、`J1.B5 → R2`、PCB 网络漂移（原理图 `GND`，PCB `CC2`）和贴片坐标 `DNP 泄漏 R2`。三道门禁的状态都是 `fail`，健康度是 `75`、`75`、`50`。这是门禁结论，不是客户端崩溃。`initialize` 行是 `服务 pcb-doctor 0.6.2`。
 
 任务 3（`collect` 与 `fix --approve --verify`）本次没有跑。本机有没有开着嘉立创 EDA、退出码是不是 `0`，都不要根据任务 1 和 2 来推测。未安装客户端的试用者按任务卡跳过即可。
 

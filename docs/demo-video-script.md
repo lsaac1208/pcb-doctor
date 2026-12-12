@@ -321,12 +321,12 @@ python3 -B scripts/demo_mcp_client.py --framing content-length --json
 PCB Doctor MCP 演示
 帧协议 ndjson
 [1/6] initialize
-      状态 就绪 · 服务 pcb-doctor · 协议 2024-11-05
+      状态 就绪 · 服务 pcb-doctor 0.6.2 · 协议 2024-11-05
 [2/6] notifications/initialized
       状态 已发送 · 该通知无响应
 [3/6] tools/list
       状态 就绪 · 共 11 个工具
-      pcb_doctor_audit、pcb_doctor_plan、pcb_doctor_diff、pcb_doctor_fix_preview、pcb_doctor_report、pcb_doctor_pcb_sync、pcb_doctor_pack_check、pcb_doctor_pre_order、pcb_doctor_pack_fix_preview、pcb_doctor_firmware_check
+      pcb_doctor_audit、pcb_doctor_plan、pcb_doctor_diff、pcb_doctor_fix_preview、pcb_doctor_report、pcb_doctor_pcb_sync、pcb_doctor_pack_check、pcb_doctor_pre_order、pcb_doctor_pack_fix_preview、pcb_doctor_firmware_check、pcb_doctor_firmware_easyeda
 [4/6] pcb_doctor_audit
       调用成功 · 门禁 fail · 健康度 75
       阻断 J1.B5 → R2：R2 未出现在目标 BOM，CC2 下拉无法装配。
@@ -341,7 +341,7 @@ PCB Doctor MCP 演示
 demo exit=0
 ```
 
-`--json` 与 `--framing content-length` 一起跑时，stdout 是 JSON，`ok` 为 `true`，`framing` 为 `content-length`，`toolCount` 为 `11`。三条 headline 与上面三道门禁相同：R2 阻断、`J1.B5` 从原理图 `GND` 漂到 PCB `CC2`、贴片坐标 DNP 泄漏 R2。健康度依次是 `75`、`75`、`50`。`initialize` 横幅返回 `pcb-doctor 0.6.1`。
+`--json` 与 `--framing content-length` 一起跑时，stdout 是 JSON，`ok` 为 `true`，`framing` 为 `content-length`，`toolCount` 为 `11`。三条 headline 与上面三道门禁相同：R2 阻断、`J1.B5` 从原理图 `GND` 漂到 PCB `CC2`、贴片坐标 DNP 泄漏 R2。健康度依次是 `75`、`75`、`50`。文本模式的 `initialize` 行是 `服务 pcb-doctor 0.6.2`。`.eext` 扩展在嘉立创 EDA 桌面里的实机导入画面还没录，发布成片前不要用这段 MCP 终端代替点击导入。
 
 pcb-sync 用的是建模快照 `drifted.json`，pack-check 用的是夹具 `usbc-dnp-leaked.csv`。口播不要把它们说成工厂文件。
 

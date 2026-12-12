@@ -53,14 +53,15 @@ body:
       label: 任务 1/2/3 退出码与 unittest 结果
       description: |
         请粘贴实测结果，不要只写“通过”。Windows 建议使用 Git Bash 运行任务卡命令（或在 PowerShell 中将 `/tmp/...` 换为 `$env:TEMP\...`）。建议包含：
-        - `python -B -m unittest discover -s tests -v` 的测试总数与通过情况（无需硬背数量，以仓库最新单测全部 OK 为准）
-        - 任务 1 退出码：usbc-audit、power-audit、spoofed-bom（预期 1 / 1 / 2）
+        - `python -B -m unittest discover -s tests -v` 的末行。请粘贴你自己的 `Ran N tests` 和 `OK`，不要背固定条数
+        - 任务 1 退出码：demo、pre-order、usbc-audit、power-audit、spoofed-bom（预期 0 / 0 / 1 / 1 / 2）
         - 任务 1 离线 HTML 是否能打开、筛选和搜索
         - 任务 2 退出码：dry-run、approve-fix、replay-reject（预期 0 / 0 / 2），以及 sourceUnchanged
         - 任务 3：live-verify 退出码，或写“未安装客户端，任务 3 跳过”
       placeholder: |
-        unittest: Ran XX tests in 0.8s OK
-        任务 1: usbc-audit=1 power-audit=1 spoofed-bom=2
+        unittest: Ran N tests in …s
+        OK
+        任务 1: demo=0 pre-order=0 usbc-audit=1 power-audit=1 spoofed-bom=2
         任务 1 HTML: 是
         任务 2: dry-run=0 approve-fix=0 replay-reject=2 sourceUnchanged=是
         任务 3: 跳过

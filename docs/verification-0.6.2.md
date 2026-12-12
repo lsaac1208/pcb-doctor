@@ -21,6 +21,7 @@
 
 | 输入与变化 | 观察结果 |
 | --- | --- |
+| `python3 -B -m pcb_doctor demo`（Basis 设计、`bom-r2-dnp.csv`、Basis CPL、Gerber、演示工程，并以 `r2-dnp.json` 为另一候选；再跑 `bom-basis.csv`） | 命令退出码 `0`。混包为 `fail`、健康度 `50`、`orderVerified=false`、`classification=mixed`，失败位号含 `R2`。健康单为 `pass` / `100` / `orderVerified=true`。 |
 | 演示板 Basis 订单附 R2-DNP 候选和双向受电意图 | 正确 BOM 为 `target / 100`。只换成 DNP BOM 为 `mixed / 25`。 |
 | 演示板逐一删除 39 条联网引脚记录 | 每次 `pcb-sync` 和整单核验均失败。 |
 | 演示板逐一把 13 颗器件的 X 移动 20 mm | 未传独立参考 CPL 时也能逐颗发现。 |
@@ -56,7 +57,7 @@ export PCB_DOCTOR_SENSE_DIR="$work/Seeed-Studio-XIAO-nRF52840_V1.1_SCH & PCB_251
 python3 -B -m unittest discover -s tests -v
 ```
 
-无网络的场景可直接设置 `PCB_DOCTOR_SENSE_DIR` 指向已核对的解压目录。`.[firmware]` 只提供 ELF 和设备树解析依赖。缺少 ARM GCC 时，整个链接夹具测试类可能被跳过。请看末行的失败、错误和跳过数量。
+无网络的场景可直接设置 `PCB_DOCTOR_SENSE_DIR` 指向已核对的解压目录。`.[firmware]` 只提供 ELF 和设备树解析依赖。缺少 ARM GCC 时，整个链接夹具测试类可能被跳过。请看末行的失败、错误和跳过数量，并把你自己的 `Ran N tests` 与 `OK` 原文留下。不要改成某一版文档里的旧条数。
 
 ## 构建和复验
 

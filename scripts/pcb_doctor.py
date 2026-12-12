@@ -313,6 +313,143 @@ def read_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def _demo_board():
+    root = Path(__file__).resolve().parents[1]
+    board = root / "examples" / "demo-board"
+    if not board.is_dir():
+        raise EvidenceError("找不到 examples/demo-board。请在 PCB Doctor 源码根目录运行 demo。")
+    return root, board
+
+
+def _path_inside(destination, root) -> bool:
+    try:
+        target = Path(destination).resolve()
+        base = Path(root).resolve()
+    except (OSError, RuntimeError) as exc:
+        raise EvidenceError(f"无法解析输出路径：{exc}") from exc
+    return target == base or base in target.parents
+
+
+def _demo_case(report):
+    from pcb_doctor.report_html import group_root_causes
+
+    causes = group_root_causes(report)
+    failed_designators = []
+    failed_rules = []
+    for check in report.get("checks") or []:
+        if not isinstance(check, dict) or check.get("status") == "pass":
+            continue
+        rule = check.get("ruleId")
+        if isinstance(rule, str) and rule and rule not in failed_rules:
+            failed_rules.append(rule)
+        target = check.get("target") if isinstance(check.get("target"), dict) else {}
+        ref = target.get("designator")
+        if isinstance(ref, str) and ref and ref not in failed_designators:
+            failed_designators.append(ref)
+    trace = report.get("orderTrace") if isinstance(report.get("orderTrace"), dict) else {}
+    return {
+        "status": report.get("status"),
+        "healthScore": report.get("healthScore"),
+        "orderVerified": report.get("orderVerified") is True,
+        "classification": trace.get("classification"),
+        "rootCauses": [
+            {
+                "designator": item["designator"],
+                "ruleIds": list(item["ruleIds"]),
+                "stages": list(item["stages"]),
+                "explanation": item["explanation"],
+                "repairable": item["repairable"] is True,
+            }
+            for item in causes
+        ],
+        "failedDesignators": failed_designators,
+        "failedRuleIds": failed_rules,
+    }
+
+
+def _demo_text(result) -> str:
+    mixed = result["mixedCase"]
+    healthy = result["healthyCase"]
+    refs = "、".join(mixed.get("failedDesignators") or []) or "（无）"
+    rules = "、".join(mixed.get("failedRuleIds") or []) or "（无）"
+    lines = [
+        "PCB Doctor 10 秒演示",
+        (
+            f"混包：status={mixed.get('status')} healthScore={mixed.get('healthScore')} "
+            f"orderVerified={'是' if mixed.get('orderVerified') else '否'} "
+            f"classification={mixed.get('classification')}"
+        ),
+        f"根因位号：{refs}",
+        f"失败规则：{rules}",
+        (
+            f"健康单：status={healthy.get('status')} healthScore={healthy.get('healthScore')} "
+            f"orderVerified={'是' if healthy.get('orderVerified') else '否'}"
+        ),
+    ]
+    if result.get("htmlOutput"):
+        lines.append(f"HTML：{result['htmlOutput']}")
+    lines.append("演示命令本身已完成。混包 status=fail 表示拦住了错误发单。")
+    return "\n".join(lines) + "\n"
+
+
+def run_demo(args):
+    """Run the Basis/R2-DNP mixup and the clean Basis order without writing examples/."""
+    repo, board = _demo_board()
+    project = board / "project" / "PCB Doctor USB-C Power Demo.eprj3"
+    basis_path = board / "basis.json"
+    variant_path = board / "r2-dnp.json"
+    bom_mixed = board / "bom-r2-dnp.csv"
+    bom_healthy = board / "bom-basis.csv"
+    cpl = board / "cpl-basis-utf16.csv"
+    gerber = board / "gerber.zip"
+    required = (project, basis_path, variant_path, bom_mixed, bom_healthy, cpl, gerber)
+    missing = [path.name for path in required if not path.is_file()]
+    if missing:
+        raise EvidenceError("演示文件缺失：" + "、".join(missing))
+    from pcb_doctor.preorder import run_preorder
+
+    basis = read_json(basis_path)
+    variant = read_json(variant_path)
+    shared = {"project_path": project, "cpl_path": cpl, "gerber_path": gerber}
+    mixed = run_preorder(
+        basis, bom_path=bom_mixed, compare_variants=[variant], **shared,
+    )
+    healthy = run_preorder(basis, bom_path=bom_healthy, **shared)
+    result = {
+        "schema": "pcb-doctor/demo/v1",
+        "mixedCase": _demo_case(mixed),
+        "healthyCase": {
+            "status": healthy.get("status"),
+            "healthScore": healthy.get("healthScore"),
+            "orderVerified": healthy.get("orderVerified") is True,
+        },
+    }
+    if args.html_out is None:
+        return result
+    from pcb_doctor.preorder import atomic_write_bytes, validate_output_path
+    from pcb_doctor.report_html import render_html_report
+
+    if args.html_out.suffix.lower() not in (".html", ".htm"):
+        raise EvidenceError("演示报告需要 .html 或 .htm 输出路径。")
+    if _path_inside(args.html_out, repo / "examples"):
+        raise EvidenceError("--html-out 不能写入 examples/ 目录。")
+    protected = list(required)
+    _, guard = validate_output_path(
+        args.html_out, protected_paths=protected, project_path=project,
+    )
+    if guard:
+        raise EvidenceError(f"--html-out 路径不安全：{guard}")
+    atomic_write_bytes(
+        args.html_out,
+        render_html_report(mixed).encode("utf-8"),
+        protected_paths=protected,
+        project_path=project,
+        suffix=".html",
+    )
+    result["htmlOutput"] = str(args.html_out)
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(prog="pcb-doctor", description="核验嘉立创 EDA 原理图、装配变体、生产包与固件跨层证据")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -411,6 +548,9 @@ def main():
     fw_eeda.add_argument("--html-out", type=Path, help="可选：同步输出离线单页 HTML 报告")
 
     commands.add_parser("mcp", help="启动零依赖 stdio MCP Server（JSON-RPC 2.0）")
+    demo = commands.add_parser("demo", help="零参数演示 Basis 设计错配 R2-DNP 发单 BOM，并对照健康 BOM")
+    demo.add_argument("--html-out", type=Path, help="可选：把混包总检 HTML 写到 examples/ 与源工程之外")
+    demo.add_argument("--text", action="store_true", help="终端打印中文摘要；默认输出 JSON")
     args = parser.parse_args()
 
     if args.command == "mcp":
@@ -502,6 +642,8 @@ def main():
                 pcb_name=args.pcb,
                 protected_paths=(args.evidence,),
             )
+        elif args.command == "demo":
+            result = run_demo(args)
         elif args.command == "pre-order":
             from pcb_doctor.preorder import atomic_write_bytes, run_preorder, validate_output_path
 
@@ -579,7 +721,10 @@ def main():
         if args.command in ("fix", "pack-fix"):
             status = "rejected" if args.approve else "dry-run"
         result = {"status": status, "message": str(error)}
-    payload = json.dumps(result, ensure_ascii=False, indent=2) + "\n"
+    if args.command == "demo" and getattr(args, "text", False):
+        payload = _demo_text(result) if "mixedCase" in result else (result.get("message") or "demo 未能完成") + "\n"
+    else:
+        payload = json.dumps(result, ensure_ascii=False, indent=2) + "\n"
     if hasattr(sys.stdout, "buffer"):
         sys.stdout.buffer.write(payload.encode("utf-8"))
         sys.stdout.buffer.flush()

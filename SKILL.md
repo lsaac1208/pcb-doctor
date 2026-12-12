@@ -29,6 +29,21 @@ description: >-
 在仓库根目录执行。嘉立创核心命令使用 Python 3.9+ 标准库。
 
 ```sh
+python3 -B -m pcb_doctor demo
+python3 -B -m pcb_doctor demo --text
+python3 -B -m pcb_doctor pre-order examples/demo-board/basis.json --require-full \
+  --project 'examples/demo-board/project/PCB Doctor USB-C Power Demo.eprj3' \
+  --bom examples/demo-board/bom-basis.csv \
+  --cpl examples/demo-board/cpl-basis-utf16.csv \
+  --gerber examples/demo-board/gerber.zip
+python3 -B -m pcb_doctor pack-fix examples/demo-board/r2-dnp.json examples/demo-board/cpl-basis-utf16.csv \
+  --project 'examples/demo-board/project/PCB Doctor USB-C Power Demo.eprj3' \
+  --out /tmp/pcb-doctor-cpl-clean.csv --approve
+python3 -B -m pcb_doctor firmware-easyeda examples/badge-firmware/badge-snapshot.json \
+  examples/badge-firmware/manifest-healthy.json
+python3 -B -m pcb_doctor firmware-check <build/zephyr> \
+  --pcb <board.kicad_pcb> --schematic <sheet.kicad_sch> \
+  [--bom <order.csv>] [--image <zephyr.bin>]
 python3 scripts/pcb_doctor.py audit <evidence.json> --connector J1
 python3 scripts/pcb_doctor.py plan <evidence.json> --connector J1
 python3 scripts/pcb_doctor.py diff <before.json> <after.json> --connector J1
@@ -36,10 +51,11 @@ python3 scripts/pcb_doctor.py fix <project.eprj3> --plan <plan.json> --out <empt
 python3 scripts/pcb_doctor.py fix <project.eprj3> --plan <plan.json> --out <empty-dir> --schematic Schematic1 --approve
 python3 scripts/pcb_doctor.py pcb-sync <evidence.json> <project.eprj3>
 python3 scripts/pcb_doctor.py pack-check <evidence.json> <cpl.csv> [--project <project.eprj3>]
-python3 scripts/pcb_doctor.py pre-order <evidence.json> --require-full --project <project.eprj3> --bom <order.csv> --cpl <cpl.csv> --gerber <gerber.zip>
 python3 scripts/pcb_doctor.py report <evidence-or-report.json> --out report.html
 python3 scripts/pcb_doctor.py mcp
 ```
+
+`demo` 不写 `examples/`。它用 Basis 设计、`bom-r2-dnp.csv`、Basis CPL、Gerber 和演示工程跑混包，并把 `r2-dnp.json` 当作另一候选，所以 `classification` 可以是 `mixed`。同一条命令再跑 `bom-basis.csv` 的健康单。默认打印 JSON，退出码 `0` 只表示演示跑完。`firmware-check` 的板文件和 Zephyr 构建不在本仓库里，路径见 [examples/xiao-sense/README.md](examples/xiao-sense/README.md)。
 
 `fix --out` 要求新目录或空目录，并与源工程目录互不包含。默认只预览。只有经用户授权后才加 `--approve`。本版计划绑定器件和变体 ID，旧计划缺少绑定字段时应重新取证、生成计划。`--verify` 会重新核对源证据，并在副本重采和审查通过后才发布。仅离线写入时 `edaRechecked=false`，不能宣称通过了重采。`pack-fix` 只发布复核通过的新文件，目标已存在时拒绝覆盖。
 
@@ -71,7 +87,7 @@ stdio 服务：`python3 -m pcb_doctor.mcp_server`。日志只写 stderr，不要
 
 | 工具 | 必填参数 | 结果 |
 | --- | --- | --- |
-| `pcb_doctor_audit` | `evidence_path` | `pcb-doctor/report/v2`（8 类原理图/变体/高频硬件规则） |
+| `pcb_doctor_audit` | `evidence_path` | `pcb-doctor/report/v2`（9 类原理图/变体/高频硬件规则：`rules.py` 的 `R-USBC-CC`、`R-PWR-DECOUP`、`R-BOM-SYNC`、`R-EVAR-DIFF`，以及 `rules_ext.py` 的 `R-BUS-MODE`、`R-I2C-PULLUP`、`R-XTAL-LOAD`、`R-MCU-RESET`、`R-LED-LIMIT`） |
 | `pcb_doctor_plan` | `evidence_path` | `pcb-doctor/repair-plan/v1` |
 | `pcb_doctor_diff` | `before_path`、`after_path` | `pcb-doctor/diff/v1` |
 | `pcb_doctor_fix_preview` | `project_path`、`plan_path`、`out_dir` | 前置条件与 `.evar` 补丁预览，不写盘 |
@@ -83,7 +99,23 @@ stdio 服务：`python3 -m pcb_doctor.mcp_server`。日志只写 stderr，不要
 | `pcb_doctor_firmware_easyeda` | `evidence_path`、`manifest_path` | 纯标准库零依赖核验嘉立创原生 `.enet` 2.0.0 硬件拓扑与固件外设清单（I²C/SPI 引脚、上拉、硬件地址绑带与协议模式，可选 `.eprj3` 焊盘核验）。[官方 4 层板复现](examples/badge-firmware/README.md) |
 | `pcb_doctor_pack_fix_preview` | `evidence_path`、`cpl_path`、`out_path` | 贴片坐标 CPL 清洗预览（固定 `approve=false`，绝不写盘） |
 
-可选参数：`connector`、`ground`（默认 `GND`）、`schematic`、`diff_path`、`pcb_name`、`project_path`、`cpl_path`、`gerber_path`、`bom_path`、`reference_cpl`、`compare_variants`、`require_full`、`intent_path`、`image_path`。审查结论在 `structuredContent.status`。`isError: true` 只表示这次调用没跑成（读文件失败、参数非法以外的运行错误），不是板子 `fail`。
+可选参数按工具分开，不要当成每个工具都收同一组字段：
+
+| 参数 | 出现在 | 含义 |
+| --- | --- | --- |
+| `connector`、`ground`（默认 `GND`） | `audit`、`plan`、`diff`；`pre_order` 也收这两项；`firmware_easyeda` 只收 `ground` | USB-C 位号与地网络名 |
+| `schematic` | `fix_preview` | 原理图名称，省略时用计划里的 schematic |
+| `diff_path` | `report` | 可选 `pcb-doctor/diff/v1` |
+| `pcb_name` | `pcb_sync`、`pack_check`、`pre_order`、`pack_fix_preview`、`firmware_easyeda` | PCB 文档名。`pack_check` 只在同时提供 `project_path` 时传给 PCB 读取 |
+| `project_path` | `pack_check`、`pre_order`、`pack_fix_preview`、`firmware_easyeda` | 可选 `.eprj3`。`pcb_sync` 与 `fix_preview` 里它是必填 |
+| `cpl_path`、`gerber_path`、`require_full` | `pre_order` | 贴片坐标、Gerber，以及是否拒绝缺项放行 |
+| `bom_path` | `pre_order`、`firmware_check` | 实际发单 BOM。`pre_order` 用它做订单对照；`firmware_check` 用它核对位号、器件值和封装 |
+| `reference_cpl` | `pre_order` | 同版同坐标系的独立参考 CPL |
+| `compare_variants` | `pre_order` | 字符串数组，每个元素是另一份变体快照路径，需与 `bom_path`、`cpl_path` 一起用 |
+| `intent_path` | `pre_order` | 装配和功能意图 JSON |
+| `image_path` | `firmware_check` | 待烧录原始 BIN |
+
+审查结论在 `structuredContent.status`。`isError: true` 只表示这次调用没跑成（读文件失败、参数非法以外的运行错误），不是板子 `fail`。
 
 ## 边界
 

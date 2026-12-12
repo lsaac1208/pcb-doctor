@@ -15,7 +15,7 @@
 | 核对方式 | 完成动作 | 参考耗时与风险 |
 | --- | --- | --- |
 | **传统手工核对**（熟练工程师） | 打开原理图逐引脚追查 USB-C CC1/CC2 与 MCU/LDO 供电轨 → 核对电容耐压 → 切换装配变体确认 DNP → 对照基础 BOM 与目标 BOM 的位号/封装/料号并核查是否错用基础 BOM | 约 **18–25 分钟**；仅看原理图极易漏掉变体 DNP |
-| **PCB Doctor（任务 1 + 2，无 EDA）** | 运行多规则 `audit`、查看离线 HTML 报告、生成修复计划并完成隔离副本修复与差分核验 | 约 **6 分钟**（单次命令 `< 1 秒`） |
+| **PCB Doctor（任务 1 + 2，无 EDA）** | 运行 `demo`、`pre-order --require-full`、多规则 `audit`、查看离线 HTML 报告、生成修复计划并完成隔离副本修复与差分核验 | 约 **6 分钟**（单次命令 `< 1 秒`） |
 | **PCB Doctor（叠加任务 3，有 EDA 客户端）** | 从真 `.eprj3` 工程现场无头取证并走完 `fix --approve --verify` 实机复验 | 约 **4 分钟** |
 
 ---
@@ -25,23 +25,37 @@
 在仓库根目录依次执行：
 
 ```sh
-# 1. 全套自动化验收测试（预期全部测试 OK，无须安装任何第三方包）
+# 1. 全套自动化验收测试（末行应有 OK。把 Ran N tests 那一行原样写入反馈，不要背固定条数）
 python3 -B -m unittest discover -s tests -v
 
-# 2. 案例 1：USB-C 故障变体多规则诊断（预期退出码 1，healthScore=75，定位 J1.B5 -> R2）
+# 2. 零参数演示：Basis 设计错配 R2-DNP 发单 BOM，并对照健康 BOM（命令退出码 0；看 JSON 里的 mixedCase / healthyCase）
+python3 -B -m pcb_doctor demo
+echo "demo exit=$?"
+
+# 3. 健康发单总检（预期退出码 0，orderVerified 为 true）
+python3 -B -m pcb_doctor pre-order examples/demo-board/basis.json --require-full \
+  --project 'examples/demo-board/project/PCB Doctor USB-C Power Demo.eprj3' \
+  --bom examples/demo-board/bom-basis.csv \
+  --cpl examples/demo-board/cpl-basis-utf16.csv \
+  --gerber examples/demo-board/gerber.zip
+echo "pre-order exit=$?"
+
+# 4. 案例 1：USB-C 故障变体多规则诊断（预期退出码 1，healthScore=75，定位 J1.B5 -> R2）
 python3 scripts/pcb_doctor.py audit examples/usb-c-cc/r2-dnp.json --connector J1
 echo "usbc-audit exit=$?"
 
-# 3. 案例 2：MCU + LDO 电源树故障诊断（预期退出码 1，healthScore=55，拦截 C3 DNP + C1 耐压不足 + BOM 漂移）
+# 5. 案例 2：MCU + LDO 电源树故障诊断（预期退出码 1，healthScore=55，拦截 C3 DNP + C1 耐压不足 + BOM 漂移）
 python3 scripts/pcb_doctor.py audit examples/power-mcu/faulty.json
 echo "power-audit exit=$?"
 
-# 4. 案例 3：生成离线交互 HTML 体检报告并用浏览器打开
+# 6. 案例 3：生成离线交互 HTML 体检报告并用浏览器打开
 python3 scripts/pcb_doctor.py report examples/power-mcu/faulty.json --out /tmp/pcb-task1-power.html
 ```
 
 **核验打钩项**：
-- [ ] `unittest` 全部通过（无须任何 `pip install`）。
+- [ ] `unittest` 末行是 `OK`。把你自己的 `Ran N tests` 原样留下，不要改成文档里的旧数字。
+- [ ] `demo` 退出码 `0`。`mixedCase.status` 为 `fail`、`orderVerified` 为 false、`classification` 为 `mixed`，失败位号含 `R2`。`healthyCase` 为 `pass` / `100` / `orderVerified` true。
+- [ ] `pre-order --require-full` 配健康 BOM 的退出码为 `0`。
 - [ ] USB-C 故障版返回退出码 `1`，`healthScore` 为 `75`，精准点名 `J1.B5` / `R2` 且标为 `fixable: true`。
 - [ ] 电源树故障版返回退出码 `1`，`healthScore` 为 `55`，检出 `U2` 去耦 `C3` 漏装、`C1` 耐压 `6.3 V < 7.5 V` 与 BOM 封装/料号漂移。
 - [ ] 在断网或普通浏览器中打开 `/tmp/pcb-task1-power.html`，严重失败项置顶显示，健康度环为 `55`（红色阻断区间），可按状态筛选、搜索位号、切换亮暗色并导出 Markdown 纪要。
@@ -148,8 +162,8 @@ python3 scripts/pcb_doctor.py report /tmp/pcb-task3-fix.json --out /tmp/pcb-task
 - 相比手工逐项核对（基线约 18–25 分钟），实用价值评价：
 
 ### 核验结果
-- unittest 总数与结果：
-- 任务 1 退出码（usbc-audit / power-audit / spoofed-bom）：
+- unittest：粘贴 `Ran N tests` 与 `OK` 原文：
+- 任务 1 退出码（demo / pre-order / usbc-audit / power-audit / spoofed-bom）：
 - 任务 1 离线 HTML 报告打开与筛选搜索是否正常：是 / 否
 - 任务 2 退出码（dry-run / approve-fix / replay-reject）：
 - 任务 2 源工程是否零变动（sourceUnchanged）：是 / 否
