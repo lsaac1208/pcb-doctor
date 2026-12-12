@@ -7,7 +7,7 @@ import re
 
 from . import EvidenceError, SCHEMA, bom_items, resolve_resistor_ohms
 from .pcb_sync import inspect_project_pcb
-from .rules import GROUND_PIN, POWER_PIN, between, indexed_components, pins, resistor_source_evidence
+from .rules import GROUND_PIN, POWER_PIN, between, bom_fields, indexed_components, pins, resistor_source_evidence
 
 
 MANIFEST_SCHEMA = "pcb-doctor/firmware-manifest/v1"
@@ -70,7 +70,11 @@ def _manifest(manifest):
         if field in manifest:
             _name(manifest[field], field)
     mcu = _name(_mapping(manifest.get("mcu"), "mcu").get("designator"), "MCU 位号")
+    if "part" in manifest["mcu"]:
+        _name(manifest["mcu"]["part"], "mcu.part")
     buses = _mapping(manifest.get("buses"), "buses")
+    if not buses:
+        raise EvidenceError("未声明任何总线，无法验证软硬件连接。")
     for bus_name, bus in buses.items():
         _name(bus_name, "总线名称")
         bus = _mapping(bus, bus_name)
@@ -84,6 +88,8 @@ def _manifest(manifest):
             _limits(bus)
 
     devices = _list(manifest.get("devices"), "devices")
+    if not devices:
+        raise EvidenceError("未声明任何外设，无法验证软硬件连接。")
     seen = {mcu}
     for device in devices:
         device = _mapping(device, "外设")
@@ -147,7 +153,7 @@ def _assembly(evidence):
     if (len(omissions) != len(declared) or basis.keys() - effective.keys() != omissions
             or effective.keys() - basis.keys() or basis.keys() - components.keys()):
         raise EvidenceError("基础 BOM、目标 BOM、DNP 声明或网表位号不一致。")
-    return components, effective, omissions
+    return components, basis, effective, omissions
 
 
 def _pin_nets(component, number):
@@ -225,7 +231,8 @@ def _finding(identifier, title, status, message, *, ref=None, data=None, severit
     }
 
 
-def _fit(ref, topology):
+def _fit(ref, topology, declared=None, *, external=False):
+    data = {"manifestPart": declared}
     if ref in topology.omissions:
         status, message = "fail", f"固件依赖 {ref}，目标装配中该器件为 DNP。"
     elif ref not in topology.components:
@@ -236,8 +243,39 @@ def _fit(ref, topology):
                                        or ref in topology.pcb["duplicateDesignators"]):
         status, message = "unknown", f"PCB 上无法唯一定位目标装配器件 {ref}。"
     else:
-        status, message = "pass", f"{ref} 已列入目标装配 BOM。"
-    return _finding(f"FIT-{ref}", "装配存在性", status, message, ref=ref)
+        props = topology.components[ref]["props"]
+        design = bom_fields(props)
+        basis = topology.basis[ref]
+        actual = topology.effective[ref]
+        data.update(netlist=design, basisBom=basis, effectiveBom=actual)
+        conflicts = [key for key in actual if actual[key] != basis[key]
+                     or (design[key] and design[key] != actual[key])]
+        # A manifest may describe the module plugged into a header. Its driver
+        # cannot be compared with the manufacturer part number of the socket.
+        module_on_header = bool(external and re.match(r"^(?:HDR|CONN?|HEADER|SOCKET)(?:[-_ ]|$)",
+                                                      actual["Footprint"], re.I))
+        if declared and not module_on_header and any(part and part != declared for part in
+                            (design["Manufacturer Part"], actual["Manufacturer Part"])):
+            conflicts.append("part")
+        if topology.pcb is not None:
+            pcb = topology.pcb["components"][ref]
+            for name, key in (("Device", "deviceUuid"), ("Footprint", "footprintUuid")):
+                if props.get(name) and pcb.get(key) and props[name] != pcb[key]:
+                    conflicts.append(key)
+        if any(props.get(field, "yes") != "yes" for field in ("Add into BOM", "Convert to PCB")):
+            conflicts.append("assemblyFlags")
+        if conflicts:
+            data["conflicts"] = conflicts
+            status, message = "fail", f"{ref} 的器件身份或装配声明不一致，需核对 {'、'.join(conflicts)}。"
+        elif module_on_header:
+            data["externalModule"] = True
+            status, message = "unknown", f"已核对 {ref} 连接器，板上 BOM 无法确认外接模块 {declared} 的实际型号和装配。"
+        elif declared and not (design["Manufacturer Part"] and actual["Manufacturer Part"]):
+            status, message = "unknown", f"{ref} 缺少核实固件型号 {declared} 所需的制造商型号。"
+        else:
+            detail = f"型号与清单 {declared} 相符。" if declared else "清单未指定型号，仅核对已提供的属性。"
+            status, message = "pass", f"{ref} 已列入目标装配 BOM，{detail}"
+    return _finding(f"FIT-{ref}", "装配存在性与器件身份", status, message, ref=ref, data=data)
 
 
 def _status(*states):
@@ -245,8 +283,9 @@ def _status(*states):
 
 
 class _Topology:
-    def __init__(self, components, effective, omissions, pcb, ground, matrix_models):
+    def __init__(self, components, basis, effective, omissions, pcb, ground, matrix_models):
         self.components = components
+        self.basis = basis
         self.effective = effective
         self.omissions = omissions
         self.pcb = pcb
@@ -477,12 +516,16 @@ class _Topology:
         return hardware, _finding(f"ADDR-{ref}", "I²C 硬件地址", status, message, ref=ref, data=data)
 
 
-def _check_topology(topology, mcu, buses, devices):
-    for ref in (mcu, *(device["designator"] for device in devices)):
-        yield _fit(ref, topology)
+def _check_topology(topology, mcu, buses, devices, mcu_part=None):
+    yield _fit(mcu, topology, mcu_part)
+    for device in devices:
+        part = device.get("part")
+        external = bool(part and re.search(r"\(external\)$", part, re.I))
+        yield _fit(device["designator"], topology, part, external=external)
 
     # Use the physical SDA/SCL pair so aliases for the same bus cannot hide a collision.
     addresses = defaultdict(list)
+    chip_selects = defaultdict(list)
     bus_nets = {}
     for name, bus in buses.items():
         signals = _SIGNALS[bus["type"]]
@@ -518,6 +561,8 @@ def _check_topology(topology, mcu, buses, devices):
                 if (cs["status"] == "pass"
                         and cs["evidence"]["mcuConnection"]["net"] in bus_nets.get(name, ())):
                     cs.update(status="fail", severity="critical", message="SPI 片选与总线信号共用网络。")
+                if cs["status"] == "pass" and name in bus_nets and ref in topology.effective:
+                    chip_selects[bus_nets[name], cs["evidence"]["mcuConnection"]["net"]].append(ref)
                 yield cs
             else:
                 cs, strap = topology.pin(ref, device["pins"]["cs"]), topology.pin(ref, mode_pin)
@@ -532,6 +577,14 @@ def _check_topology(topology, mcu, buses, devices):
             if (protocol == bus["type"] and name in bus_nets and ref in topology.effective
                     and all(state == "pass" for state in continuity)):
                 addresses[bus_nets[name]].append((name, ref, hardware))
+
+    for (nets, cs_net), refs in chip_selects.items():
+        if len(refs) > 1:
+            refs = sorted(refs)
+            yield _finding(f"CS-SHARED-{refs[0]}", "SPI 片选复用", "unknown",
+                           f"{'、'.join(refs)} 在同一物理 SPI 总线上共用 {cs_net}，"
+                           "请确认是否设计为广播或级联。",
+                           ref=refs[0], data={"devices": refs, "busNets": list(nets), "chipSelect": cs_net})
 
     for devices_on_bus in addresses.values():
         if len(devices_on_bus) < 2:
@@ -568,7 +621,7 @@ def check_easyeda_firmware(evidence: dict, manifest: dict, *, project_path=None,
     checks = []
     try:
         _name(ground, "地网名称")
-        components, effective, omissions = _assembly(evidence)
+        components, basis, effective, omissions = _assembly(evidence)
         mcu, buses, devices = _manifest(manifest)
         matrix_models = _mapping(evidence.get("i2cLedMatrix", {}), "i2cLedMatrix")
     except (EvidenceError, ValueError, KeyError, TypeError, AttributeError, DecimalException) as error:
@@ -580,8 +633,8 @@ def check_easyeda_firmware(evidence: dict, manifest: dict, *, project_path=None,
                 pcb = inspect_project_pcb(project_path, pcb_name)
             except (EvidenceError, OSError, ValueError, TypeError) as error:
                 checks.append(_finding("PCB", "PCB 工程证据", "unknown", str(error)))
-        topology = _Topology(components, effective, omissions, pcb, ground, matrix_models)
-        checks.extend(_check_topology(topology, mcu, buses, devices))
+        topology = _Topology(components, basis, effective, omissions, pcb, ground, matrix_models)
+        checks.extend(_check_topology(topology, mcu, buses, devices, manifest["mcu"].get("part")))
 
     passed = sum(item["status"] == "pass" for item in checks)
     failed = sum(item["status"] == "fail" for item in checks)

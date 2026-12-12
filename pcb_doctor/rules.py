@@ -1,5 +1,6 @@
 """Deterministic checks against EasyEDA schematic and assembly evidence."""
 
+from collections import defaultdict, deque
 from decimal import Decimal
 import re
 
@@ -77,6 +78,7 @@ def bom_fields(props):
     return {
         "Footprint": str(props.get("FootprintName") or "").strip(),
         "Value": str(props.get("Value") or "").strip(),
+        "Manufacturer Part": str(props.get("Manufacturer Part") or "").strip(),
         "Supplier Part": str(props.get("Supplier Part") or "").strip(),
     }
 
@@ -89,6 +91,44 @@ def resistor_source_evidence(props, source):
     return {"valueSource": source, "lcscPartName": str(props.get("LCSC Part Name") or "")} if source else {}
 
 
+def _zero_links(components, effective, resistors):
+    links = defaultdict(list)
+    for nets, refs in resistors.items():
+        if len(nets) != 2 or "" in nets:
+            continue
+        a, b = sorted(nets)
+        for ref in refs:
+            if ref in effective:
+                value, source = resolve_resistor_ohms(effective[ref], components[ref]["props"])
+                if value == 0:
+                    links[a].append((b, ref, source))
+                    links[b].append((a, ref, source))
+    return links
+
+
+def _cc_conflict(start, other, ground, supply, links, components):
+    from .rules_ext import _power_label
+
+    pending = deque([start])
+    via = {start: None}
+    while pending:
+        net = pending.popleft()
+        if net == other or net == ground or GROUND_PIN.fullmatch(net.upper()) or net in supply or _power_label(net):
+            path, evidence = [], {"conflictingNet": net}
+            while via[net]:
+                net, ref, source = via[net]
+                path.append(ref)
+                evidence.update(resistor_source_evidence(components[ref]["props"], source))
+            if path:
+                evidence.update(bridgeResistor=path[-1], bridgePath=list(reversed(path)))
+            return evidence
+        for neighbor, ref, source in links.get(net, ()):
+            if neighbor not in via:
+                via[neighbor] = (net, ref, source)
+                pending.append(neighbor)
+    return {}
+
+
 def usb_checks(components, basis, effective, omissions, connector, ground):
     rule = "R-USBC-CC"
     resistors = between(components, "R")
@@ -99,6 +139,9 @@ def usb_checks(components, basis, effective, omissions, connector, ground):
         or (ref.startswith(("J", "CN", "USB", "P")) and
             {"CC1", "CC2"} <= {pin["name"].upper() for pin in pins(component)})
     ]
+    links = _zero_links(components, effective, resistors)
+    supply = {pin["net"] for ref in components if ref in effective for pin in pins(components[ref])
+              if pin["net"] and re.fullmatch(r"VBUS(?:[_-]?\d+)?|VCC|VDD|VDDIO", pin["name"].upper())}
     for ref in connectors:
         component = components.get(ref)
         if component is None or ref not in effective:
@@ -114,35 +157,26 @@ def usb_checks(components, basis, effective, omissions, connector, ground):
                           hint="核对连接器符号的 CC 引脚名称和编号。")
             continue
         grounded = any(pin["name"].upper() == "GND" and pin["net"] == ground for pin in terminals)
-        cc_nets = frozenset(pin[0]["net"] for pin in cc)
-        tied = len(cc_nets) == 1
-        bridge_evidence = {}
-        for resistor in resistors.get(cc_nets, []):
-            if resistor not in effective:
-                continue
-            props = components[resistor]["props"]
-            ohms, source = resolve_resistor_ohms(effective[resistor], props)
-            if ohms == 0:
-                tied = True
-                if source:
-                    bridge_evidence = dict(resistor_source_evidence(props, source), bridgeResistor=resistor)
-                    break
-        for matches in cc:
+        for index, matches in enumerate(cc):
             pin = matches[0]
             net, number, role = pin["net"], pin["number"], pin["name"].upper()
+            conflict = _cc_conflict(net, cc[1 - index][0]["net"], ground, supply, links, components)
             identifier = f"USBC-CC-{number}" if ref == "J1" else f"USBC-CC-{ref}-{number}"
             target = {"designator": ref, "pin": f"{ref}.{number}", "net": net}
             title = f"{ref} {role} 独立下拉"
             all_resistors = resistors.get(frozenset((net, ground)), [])
             fitted = [candidate for candidate in all_resistors if candidate in effective]
             candidates = fitted or all_resistors
-            evidence = {"resistors": all_resistors, "installedResistors": fitted, **bridge_evidence}
+            evidence = {"resistors": all_resistors, "installedResistors": fitted, **conflict}
             fixable = False
             hint = "核对 CC 接线，并为每个 CC 引脚提供独立的 5.1 kΩ 对地下拉。"
-            if not grounded:
+            if not net:
+                status, message = "fail", f"{role} 没有连接网络。"
+            elif conflict:
+                status, message = "fail", (f"{role} 与电源、地或另一 CC 导通，"
+                                            f"冲突网络为 {conflict['conflictingNet']}。")
+            elif not grounded:
                 status, message = "unknown", f"接口的 GND 引脚无法与 {ground} 对应。"
-            elif tied or not net or net == ground:
-                status, message = "fail", "CC 引脚未连接独立受电网络，可能悬空、对地短接或与另一 CC 相连。"
             elif len(candidates) != 1:
                 status, message = "fail", f"{role} 对地找到 {len(candidates)} 个分立电阻，需要一个独立下拉。"
             else:
@@ -162,12 +196,14 @@ def usb_checks(components, basis, effective, omissions, connector, ground):
                     status, message = "fail", f"{resistor} 未出现在目标 BOM，{role} 下拉无法装配。"
                     fixable = (resistor in omissions and part_value == net_value == RD_OHMS
                                and bool(supplier) and supplier == net_fields["Supplier Part"]
+                               and part.get("Manufacturer Part") == net_fields["Manufacturer Part"]
                                and evidence["footprint"] == net_fields["Footprint"])
                     if fixable:
                         hint = f"清除当前变体中 {resistor} 的不装配覆盖。"
                 elif part_value is None or net_value is None or not supplier:
                     status, message = "unknown", f"{resistor} 的阻值或料号缺少可核验的记录。"
-                elif part_value != net_value or supplier != net_fields["Supplier Part"]:
+                elif (part_value != net_value or supplier != net_fields["Supplier Part"]
+                      or part.get("Manufacturer Part") != net_fields["Manufacturer Part"]):
                     status, message = "fail", f"{resistor} 的阻值或料号与网表不一致。"
                 elif part_value != RD_OHMS:
                     status, message = "fail", f"{resistor} 的下拉标称值应为 5.1 kΩ。"
@@ -282,15 +318,17 @@ def power_checks(components, basis, effective, omissions, ground):
 def bom_checks(components, basis, effective, omissions):
     eligible = {ref for ref, component in components.items()
                 if all(component["props"].get(key) == "yes" for key in ("Convert to PCB", "Add into BOM"))}
-    for ref in sorted(eligible | ((basis.keys() | effective.keys()) - components.keys())):
+    for ref in sorted(eligible | basis.keys() | effective.keys()):
         props = components.get(ref, {}).get("props", {})
         evidence = bom_evidence(ref, props, basis, effective)
         fields = bom_fields(props)
         discrepancies = {}
         messages = []
-        if ref not in eligible:
+        if ref not in components:
             messages.append("BOM 位号在网表中不存在")
         else:
+            if ref not in eligible:
+                messages.append("网表的 Add into BOM 或 Convert to PCB 装配标志与 BOM 冲突")
             if ref not in basis:
                 messages.append("基础 BOM 缺少该位号")
             if ref not in effective and ref not in omissions:
@@ -305,7 +343,7 @@ def bom_checks(components, basis, effective, omissions):
         target = {"designator": ref}
         yield finding("R-BOM-SYNC", f"BOM-SYNC-{ref}", f"{ref} BOM 一致性",
                       "fail" if messages else "pass",
-                      "；".join(messages) + "。" if messages else "位号、封装、取值和料号与装配声明一致。",
+                      "，".join(messages) + "。" if messages else "位号、封装、取值和料号与装配声明一致。",
                       severity="warning", target=target, evidence=dict(evidence, discrepancies=discrepancies),
                       hint="核对位号、封装、取值和采购料号，再重新导出装配 BOM。" if messages else "")
         if ref in eligible:
@@ -385,5 +423,5 @@ def audit(evidence, connector=None, ground="GND"):
                  "fixableCount": sum(item["fixable"] for item in checks)},
         checks=checks,
     )
-    report["repairPlan"] = build_plan(report)
+    report["repairPlan"] = build_plan(report, evidence, connector=connector, ground=ground)
     return report

@@ -17,9 +17,34 @@ PRECONDITIONS = {
     "inBasisBom": True, "inEffectiveBom": False, "evarOverride": OVERRIDE,
 }
 INPUT_ERRORS = (EvidenceError, OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError, AttributeError)
+IDENTITY_FIELDS = ("Unique ID", "Device", "Footprint", "Convert to PCB", "Value",
+                   "Manufacturer Part", "Supplier Part", "LCSC Part Name", "Description")
 
 
-def build_plan(report):
+def _sha256(data):
+    return hashlib.sha256(json.dumps(data, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def schematic_digest(root):
+    """Hash native schematic files before EDA opens the disposable project."""
+    files = {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+             for p in (root / "sch").rglob("*.esch2") if p.is_file()}
+    return _sha256(files) if files else None
+
+
+def _evidence_digest(evidence):
+    # The scratch project ID changes on every EDA import.
+    netlist = {k: v for k, v in evidence["netlist"].items() if k != "projectId"}
+    return _sha256({"netlist": netlist, "basis": bom_items(evidence["basisBom"]),
+                    "effective": bom_items(evidence["effectiveBom"]),
+                    "omitted": sorted(evidence["omittedRefs"]), "variant": evidence["variant"]})
+
+
+def _identity(props):
+    return {key: str(props.get(key) or "").strip() for key in IDENTITY_FIELDS}
+
+
+def build_plan(report, evidence=None, *, connector=None, ground="GND"):
     actions = []
     planned = set()
     for item in report["checks"]:
@@ -35,10 +60,17 @@ def build_plan(report):
             "preconditions": dict(PRECONDITIONS, evarOverride=dict(OVERRIDE)),
             "effect": f"清除 {ref} 在当前变体中的不装配覆盖，恢复基础装配设置。",
         })
-    return {
+    plan = {
         "schema": PLAN_SCHEMA, "project": report["project"], "schematic": report["schematic"],
         "variant": report["variant"], "applicable": bool(actions), "actions": actions,
     }
+    if actions and evidence:
+        props = {c["props"].get("Designator"): c["props"] for c in evidence["netlist"]["components"].values()}
+        for action in actions:
+            action["expectedPart"] = _identity(props[action["designator"]])
+        plan.update(variantId=evidence["variant"].get("value"), evidenceSha256=_evidence_digest(evidence),
+                    schematicSha256=evidence.get("schematicSha256"), connector=connector, ground=ground)
+    return plan
 
 
 def project_digest(root):
@@ -123,7 +155,7 @@ def component_index(project, index, schematic):
         if kind != "ATTR" or not data or not data.get("parentId"):
             continue
         key = data.get("key")
-        if key not in ("Designator", "Device", "Add into BOM"):
+        if key not in ("Designator", "Add into BOM", *IDENTITY_FIELDS):
             continue
         props = attrs.setdefault(data["parentId"], {})
         if key in props:
@@ -135,8 +167,10 @@ def component_index(project, index, schematic):
         if not ref or not data_for(page, "COMPONENT", component_id):
             continue
         defaults = data_for(documents.get(("DEVICE", props.get("Device")), {}), "META", "META") or {}
-        assembly = props.get("Add into BOM", defaults.get("attributes", {}).get("Add into BOM"))
-        refs.setdefault(ref, []).append((component_id, assembly))
+        merged = dict(defaults.get("attributes", {}))
+        # A null direct Footprint points to the device library footprint.
+        merged.update({key: value for key, value in props.items() if value is not None})
+        refs.setdefault(ref, []).append((component_id, merged.get("Add into BOM"), _identity(merged)))
     return folder / f"{schematic}.evar", schematic_id, page_id, refs
 
 
@@ -184,6 +218,8 @@ def plan_actions(plan, project, schematic):
             or plan["project"] != project.name or plan["schematic"] != schematic
             or not isinstance(plan["variant"], str) or not plan["variant"] or plan["variant"] == "basis"):
         raise EvidenceError("修复计划不可执行，或工程、原理图和目标变体与计划不符")
+    if not plan.get("variantId") or not plan.get("evidenceSha256") or "schematicSha256" not in plan:
+        raise EvidenceError("计划未绑定原始证据和变体 ID，请重新取证并生成计划")
     actions = plan["actions"]
     if not isinstance(actions, list) or not actions:
         raise EvidenceError("修复计划没有可执行动作")
@@ -208,20 +244,26 @@ def patch_preview(actions, refs, active_records):
         ref = action["designator"]
         matches = refs.get(ref, [])
         unique = len(matches) == 1
-        component_id, assembly = matches[0] if unique else (None, None)
+        component_id, assembly, identity = matches[0] if unique else (None, None, None)
+        expected = action.get("expectedPart")
+        identity_matches = (unique and expected == identity and all(identity[k] for k in
+                            ("Unique ID", "Device", "Footprint")) and identity["Convert to PCB"] == "yes"
+                            and bool(identity["Supplier Part"] or identity["Manufacturer Part"]))
         records = active_records.get(component_id, [])
         conditions = {
             "uniqueDesignator": unique,
+            "identityMatches": identity_matches,
             "inBasisBom": assembly == "yes",
             "inEffectiveBom": False if records and all(data == OVERRIDE for _, _, data, _ in records) else None,
             "evarOverride": bool(records) and all(data == OVERRIDE for _, _, data, _ in records),
             "exclusiveToVariant": bool(records) and not any(others for _, _, _, others in records),
         }
-        valid = (conditions["uniqueDesignator"] and conditions["inBasisBom"] and
+        valid = (identity_matches and conditions["inBasisBom"] and
                  conditions["inEffectiveBom"] is False and conditions["evarOverride"] and conditions["exclusiveToVariant"])
         preview.append({
             "actionId": action["actionId"], "designator": ref, "componentId": component_id,
             "preconditions": conditions, "valid": valid,
+            "expectedPart": expected, "observedPart": identity,
             "records": [{"document": key, "line": index + 1, "before": data, "after": None,
                          "otherVariants": sorted(others)} for index, key, data, others in records],
         })
@@ -234,10 +276,10 @@ def _publish_staged_dir(copy: Path, out: Path) -> None:
     try:
         copy.rename(out)
         return
-    except FileExistsError:
+    except FileExistsError as existing:
         # On Windows, os.rename cannot replace an existing empty directory.
         if not out.is_dir() or out.is_symlink():
-            raise EvidenceError("输出目录已存在且不是空目录")
+            raise EvidenceError("输出目录已存在且不是空目录") from existing
         try:
             out.rmdir()
         except OSError as error:
@@ -281,15 +323,21 @@ def fix(project, plan, out, *, schematic=None, approve=False, verify=False,
         raw = evar.read_bytes()
         variant_id, active = variant_records(log_documents(raw), plan["variant"], schematic_id, page_id)
         preview, selected = patch_preview(actions, refs, active)
-        valid = all(item["valid"] for item in preview)
-        result.update(actions=preview, preconditionsPassed=valid, variant=plan["variant"], evar=relative_evar)
+        bound = plan["schematicSha256"] is not None
+        same_sheet = not bound or plan["schematicSha256"] == schematic_digest(root)
+        valid = same_sheet and variant_id == plan["variantId"] and all(item["valid"] for item in preview)
+        result.update(actions=preview, preconditionsPassed=valid, variant=plan["variant"], evar=relative_evar,
+                      variantId=variant_id, schematicBound=bound, edaRechecked=False)
         if not valid:
-            result["message"] = "一项或多项修复前置条件未满足。"
+            result["message"] = "原理图、变体 ID、器件身份或不装配覆盖与计划不符，请重新取证。"
         if not approve or not valid:
             return result
 
         if verify:
             before = collector(project, schematic, variant_id, eda_cli)
+            if _evidence_digest(before) != plan["evidenceSha256"]:
+                result["preconditionsPassed"] = False
+                raise EvidenceError("EDA 重新导出的网表、变体或 BOM 与计划取证时不一致")
             basis, effective = bom_items(before["basisBom"]), bom_items(before["effectiveBom"])
             if any(action["designator"] not in basis or action["designator"] in effective for action in actions):
                 raise EvidenceError("EDA 导出 BOM 与计划的装配前置条件不符")
@@ -317,13 +365,17 @@ def fix(project, plan, out, *, schematic=None, approve=False, verify=False,
                 from .rules import audit
 
                 after = collector(copy / project.name, schematic, variant_id, eda_cli)
-                report = audit(after)
-                difference = compare(before, after)
+                options = {"connector": plan.get("connector"), "ground": plan.get("ground", "GND")}
+                report = audit(after, **options)
+                difference = compare(before, after, **options)
+                result.update(evidence=after, report=report, diff=difference, edaRechecked=True)
                 intended = sorted(action["designator"] for action in actions)
-                if (not difference["netlistUnchanged"] or difference["unrelatedChanges"]
+                if (after["variant"] != before["variant"] or not difference["netlistUnchanged"]
+                        or difference["unrelatedChanges"]
                         or difference["bomDiff"]["added"] != intended):
                     raise EvidenceError("EDA 重新取证的网表或 BOM 变化超出修复计划")
-                result.update(evidence=after, report=report, diff=difference)
+                if report["status"] != "pass" or not difference["verifiedClean"]:
+                    raise EvidenceError("修复后仍有未通过项或复验证据不足，未发布工程副本")
 
             output = project_digest(copy)
             expected_files = dict(original["files"])
@@ -338,6 +390,8 @@ def fix(project, plan, out, *, schematic=None, approve=False, verify=False,
         result.update(status=result["report"]["status"] if verify else "pass",
                       outputProject=str(out / project.name), outputSha256=output["sha256"],
                       changedFiles=[relative_evar], verification="eda" if verify else "offline")
+        if not verify:
+            result["message"] = "已在副本恢复装配，仅核验离线文件变更。请使用 --verify 进行 EDA 重采与复查。"
     except INPUT_ERRORS as error:
         result.update(preconditionsPassed=result.get("preconditionsPassed", False), message=str(error))
     return result

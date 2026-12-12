@@ -10,6 +10,7 @@ from .rules import GROUND_PIN, POWER_PIN, between, bom_evidence, bom_fields, pin
 __all__ = ["EXT_RULES", "extended_checks"]
 
 EXT_RULES = {
+    "R-BUS-MODE": ("bus-mode", "LSM6DS3TR-C 数据手册的复用引脚定义，结合 SPI 四线连接判定检查范围"),
     "R-I2C-PULLUP": ("i2c-bus", "I2C-bus specification (UM10204)：开漏总线 SDA/SCL 需装配有效上拉电阻至供电轨"),
     "R-XTAL-LOAD": ("clock-integrity", "无源晶振应用规范：谐振器两端应装配对地负载电容以保证可靠起振"),
     "R-MCU-RESET": ("mcu-boot", "MCU 硬件设计指南：复位引脚（NRST/RESET）不得对地短接或悬空失控"),
@@ -134,7 +135,45 @@ def _add_resistor_sources(evidence, selected, resolved, components):
         evidence["resistorValueSources"] = sources
 
 
+def _spi_muxes(components, effective, terminals, connections, rails, ground):
+    """A pin labelled SCL/SDA alone does not establish the selected bus mode."""
+    # This exact part has SDO/SA0, CS, SCL/SPC and SDA/SDI on 1, 12, 13, 14.
+    # Require all four distinct nets and one fitted peer, not just the net name.
+    for ref, part in components.items():
+        if (part["props"].get("Manufacturer Part") != "LSM6DS3TR-C"
+                or effective.get(ref, {}).get("Manufacturer Part") != "LSM6DS3TR-C"):
+            continue
+        signals = {}
+        for number, label, role in (("1", "SDO", "MISO"), ("12", "CS", "CS"),
+                                    ("13", "SCL", "SCK"), ("14", "SDA", "MOSI")):
+            matches = [p for p in terminals[ref] if p["number"] == number and label in _tokens(p["name"])]
+            if len(matches) != 1:
+                break
+            net = matches[0]["net"]
+            if net in rails or net == ground or not re.search(rf"(?:^|[_-]){role}$", net, re.I):
+                break
+            signals[role] = matches[0]
+        if len(signals) != 4:
+            continue
+        nets = {role: pin["net"] for role, pin in signals.items()}
+        if len({net[:-len(role)].upper() for role, net in nets.items()}) != 1:
+            continue
+        peers = set.intersection(*(
+            {other for other, _ in connections[net] if other != ref and other in effective
+             and other.startswith("U") and len(terminals[other]) >= 4} for net in nets.values()))
+        if len(peers) == 1:
+            yield ref, signals, nets, next(iter(peers))
+
+
 def _i2c_checks(components, basis, effective, omissions, terminals, connections, rails, resistors, ground):
+    multiplexed = set()
+    for ref, signals, nets, peer in _spi_muxes(components, effective, terminals, connections, rails, ground):
+        multiplexed.update((ref, signals[role]["number"]) for role in ("SCK", "MOSI"))
+        yield _finding("R-BUS-MODE", ref, signals["CS"], f"{ref} 复用引脚", "pass",
+                       f"{ref} 与 {peer} 形成四线 SPI 连接。SCL/SDA 按 SCK/MOSI 解释，"
+                       "跳过该器件的 I²C 上拉检查。实际运行模式仍需固件确认。",
+                       severity="info", identifier=f"BUS-MODE-{ref}",
+                       evidence={"protocol": "spi", "nets": nets, "peer": peer})
     for net, attached in connections.items():
         chip_pins = [(ref, pin) for ref, pin in attached if ref.startswith("U") and len(terminals[ref]) >= 3]
         if net == ground or net in rails or GROUND_PIN.fullmatch(net.upper()):
@@ -152,6 +191,7 @@ def _i2c_checks(components, basis, effective, omissions, terminals, connections,
                     )
             continue
         bus_pins = [(ref, pin) for ref, pin in chip_pins if ref not in omissions
+                    and (ref, pin["number"]) not in multiplexed
                     and (I2C_LABEL.fullmatch(pin["name"].upper())
                          or {"SDA", "SCL"}.intersection(_tokens(pin["name"])))]
         if not bus_pins and ({"SDA", "SCL"}.intersection(_tokens(net)) or I2C_LABEL.fullmatch(net.upper())):

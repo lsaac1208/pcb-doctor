@@ -1,4 +1,4 @@
-"""Compare Mid X/Y in two parsed CPL exports, in the user's approved frame."""
+"""Compare shipment centers against a native EasyEDA placement or an approved CPL."""
 
 import csv
 import math
@@ -115,7 +115,38 @@ def compare_placement_centers(actual: dict, reference: dict) -> dict:
     if not common:
         return result("unknown", [_check("NO-COMMON", "unknown", "双方没有共有位号可比较。", coverage)])
 
-    shipped, approved = points
+    return _compare_points(common, *points, coverage, result)
+
+
+def pcb_center_checks(parsed, pcb):
+    """Check exported positions in the native .epcb2 frame, including DNP-aware subsets."""
+    standard = ("嘉立创专业版 .epcb2 放置中心以 mil 换算。按相同原点及轴向逐轴比较，"
+                "允许 0.001 mm 舍入差。整板坐标系变化需人工确认。")
+
+    def result(status, checks):
+        return [dict(c, id=c["id"].replace("CPL-CENTER-", "CPL-PCB-CENTER-", 1),
+                     ruleId="R-CPL-PCB-CENTER", title="出货 CPL 与 PCB 放置中心对照",
+                     standardRef=standard) for c in checks]
+
+    try:
+        shipped = _centers(parsed)
+        components = pcb["components"]
+        approved = {}
+        for ref in sorted(shipped.keys() & components.keys()):
+            item = components[ref]
+            point = [round(item[k] * _MM["mil"], 10) for k in ("x", "y")]
+            if not item.get("hasCenter") or not all(map(math.isfinite, point)):
+                raise EvidenceError(f"{ref} 缺少有效的 PCB 放置坐标")
+            approved[ref] = (None, point)
+    except (EvidenceError, KeyError, TypeError, ValueError, OverflowError, csv.Error) as exc:
+        return result("unknown", [_check("INPUT", "unknown", f"无法核对贴片中心位置，{exc}", {})])
+    if not approved:
+        return result("unknown", [_check("NO-COMMON", "unknown", "出货 CPL 与 PCB 无共有位号。", {})])
+    common = list(approved)
+    return _compare_points(common, shipped, approved, {"common": common, "source": "epcb2"}, result)
+
+
+def _compare_points(common, shipped, approved, coverage, result):
     changes = []
     for ref in common:
         actual_line, actual_mm = shipped[ref]
@@ -139,8 +170,9 @@ def compare_placement_centers(actual: dict, reference: dict) -> dict:
     checks = []
     for change in changes:
         ref = change["designator"]
+        label = "PCB 放置中心" if change["referenceLine"] is None else f"参考第 {change['referenceLine']} 行"
         message = (f"{ref} 出货第 {change['actualLine']} 行 {change['actualMm']} mm，"
-                   f"参考第 {change['referenceLine']} 行 {change['referenceMm']} mm，"
+                   f"{label} {change['referenceMm']} mm，"
                    f"位移（出货减参考）{change['deltaMm']} mm。")
         checks.append(_check(f"DIFF-{ref}", "fail", message, change, ref))
     return result("fail", checks)

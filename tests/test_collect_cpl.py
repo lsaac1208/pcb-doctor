@@ -10,7 +10,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from pcb_doctor import EvidenceError
 from pcb_doctor.pack_check import check_production_pack, parse_cpl_file
+from pcb_doctor.repair import schematic_digest
 from scripts import pcb_doctor as cli
 
 
@@ -27,6 +29,7 @@ class CollectCplTests(unittest.TestCase):
         self.source_dir = self.root / "source"
         shutil.copytree(USB / "project", self.source_dir)
         self.basis = json.loads((USB / "basis.json").read_text(encoding="utf-8"))
+        self.basis["schematicSha256"] = schematic_digest(self.source_dir)
         self.dnp = json.loads((USB / "r2-dnp.json").read_text(encoding="utf-8"))
         self.project = self.source_dir / self.basis["project"]
         self.cli = self.root / "LCEDA-Pro"
@@ -192,6 +195,36 @@ class CollectCplTests(unittest.TestCase):
         self.assert_startup_hint(code, result)
         self.assertIn("超时", result["message"])
         self.assertFalse(self.cpl_out.parent.exists())
+
+    def test_darwin_open_uses_files_and_keeps_cli_output(self):
+        def run(command, **kwargs):
+            self.assertTrue(kwargs["start_new_session"])
+            self.assertNotIn("capture_output", kwargs)
+            kwargs["stdout"].write(b'{"ok":true,"value":{"sessionId":"fresh"}}')
+            return subprocess.CompletedProcess(command, 0)
+        with patch.object(cli.sys, "platform", "darwin"), patch.object(cli.subprocess, "run", side_effect=run):
+            self.assertEqual(cli.eda_call(self.cli, "open"), {"sessionId": "fresh"})
+
+    def test_open_failure_only_recovers_owned_headless_session(self):
+        closed = []
+
+        def fake(executable, command, *args, **kwargs):
+            if command == "open":
+                raise EvidenceError("timeout")
+            if command == "doctor":
+                return {"connected": True}
+            if args[0] == "list":
+                row = dict(status="alive", origin="cli", headless=True, path=str(self.project))
+                return [dict(row, sessionId="owned"),
+                        dict(row, sessionId="other-project", path=str(self.cli)),
+                        dict(row, sessionId="editor", origin="ui"),
+                        dict(row, sessionId="visible", headless=False),
+                        dict(row, sessionId="finished", status="closed")]
+            closed.append(args)
+        with patch.object(cli, "eda_call", side_effect=fake):
+            with self.assertRaisesRegex(EvidenceError, "timeout"):
+                cli._open_scratch(self.cli, self.project)
+        self.assertEqual(closed, [("close", "--session", "owned", "--destroy")])
 
     def test_command_space_missing_returns_startup_guidance(self):
         errors = ({"code": "command-space-missing", "message": "command space unavailable"},

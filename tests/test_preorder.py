@@ -33,6 +33,7 @@ BASIS_PATH = DEMO / "basis.json"
 DNP_PATH = DEMO / "r2-dnp.json"
 CPL = DEMO / "cpl-basis-utf16.csv"
 GERBER = DEMO / "gerber.zip"
+OTHER_REFS = ("C1", "C2", "C3", "C4", "J1", "U1", "R3", "LED1", "R4", "LED2", "J2")
 
 GERBER_BYTES = b"G04 demo*\n%FSLAX46Y46*%\n%MOMM*%\n%ADD10C,0.25*%\nD10*\nX0Y0D02*\nX1000Y0D01*\nM02*\n"
 DRILL_BYTES = b"M48\nMETRIC,LZ\nT01C0.30000\n%\nT01\nX10Y10\nM30\n"
@@ -451,6 +452,7 @@ class CleanCplTests(unittest.TestCase):
 
     def test_encoding_and_newline_are_preserved(self):
         body = "Designator\tMid X\tMid Y\tLayer\tRotation\r\nR1\t1mm\t2mm\tTop\t0\r\nR2\t3mm\t4mm\tTop\t90\r\n"
+        body += "".join(f"{ref}\t0mm\t0mm\tTop\t0\r\n" for ref in OTHER_REFS)
         cases = {
             "utf-16-le": b"\xff\xfe" + body.encode("utf-16-le"),
             "utf-16-be": b"\xfe\xff" + body.encode("utf-16-be"),
@@ -576,12 +578,13 @@ class PreorderTests(unittest.TestCase):
         report = run_preorder(
             load(BASIS_PATH),
             project_path=PROJ,
+            bom_path=DEMO / "bom-basis.csv",
             cpl_path=CPL,
             gerber_path=GERBER,
         )
         self.assertEqual(report["schema"], PREORDER_SCHEMA)
         self.assertEqual((report["status"], report["healthScore"]), ("pass", 100))
-        self.assertEqual(set(report["stages"]), {"audit", "pcb-sync", "pack-check", "gerber"})
+        self.assertEqual(set(report["stages"]), {"audit", "pcb-sync", "order-bom", "pack-check", "gerber"})
         self.assertEqual(report["completeness"], "full")
         self.assertEqual(report["missingStages"], [])
         for stage in report["stages"].values():
@@ -594,14 +597,21 @@ class PreorderTests(unittest.TestCase):
         page = assert_html(self, report)
         self.assertIn("已覆盖检查通过", page)
         self.assertIn("R-GERBER-PACK", page)
+        self.assertIn("发单核验通过", page)
+        self.assertNotIn("整单未核验", page)
 
     def test_audit_only_bundle_is_partial(self):
         report = run_preorder(load(BASIS_PATH))
         self.assertEqual((report["status"], report["healthScore"]), ("pass", 100))
         self.assertEqual(set(report["stages"]), {"audit"})
         self.assertEqual(report["completeness"], "partial")
-        self.assertEqual(report["missingStages"], ["pcb-sync", "pack-check", "gerber"])
+        self.assertEqual(report["missingStages"], ["pcb-sync", "order-bom", "pack-check", "gerber"])
         self.assertEqual(report["stages"]["audit"]["status"], "pass")
+        page = assert_html(self, report)
+        self.assertIn("局部通过，整单未核验", page)
+        self.assertIn('class="badge badge-unknown">PARTIAL', page)
+        self.assertNotIn('class="gauge-band">通过区间', page)
+        self.assertNotIn("证据支持放行", page)
 
     def test_r2_dnp_bundle_fails_and_renders(self):
         report = run_preorder(
@@ -708,6 +718,7 @@ class PreorderTests(unittest.TestCase):
                 "R1\t1mm\t2mm\tTop\t0\tline1\u2028\r\n"
                 "R2\t3mm\t4mm\tTop\t90\tdnp\r\n"
             )
+            text += "".join(f"{ref}\t0mm\t0mm\tTop\t0\tok\r\n" for ref in OTHER_REFS)
             src = root / "u2028.csv"
             src.write_bytes(text.encode("utf-8"))
             out = root / "u2028-clean.csv"

@@ -37,6 +37,26 @@ def csv_text(rows):
 
 
 class OrderBomTests(unittest.TestCase):
+    def test_non_procurement_mark_requires_matching_pcb_and_no_material(self):
+        rows = split_rows()
+        mark = dict.fromkeys(rows[0], "")
+        mark.update(Designator="U42", Quantity="1", Footprint="JLC-QRCODE-5x5")
+        pcb = {"components": {"U42": {"padCount": 0, "pads": {}, "uniqueId": "",
+                                      "footprintName": mark["Footprint"]}}}
+
+        def compare(**fields):
+            return check_order_bom(snapshot(), csv_text(rows + [dict(mark, **fields)]).encode(), pcb_data=pcb)
+
+        result = compare()
+        self.assertEqual(result["status"], "pass")
+        self.assertEqual(result["checks"][0]["id"], "ORDER-BOM-MARK-U42")
+        self.assertEqual(result["checks"][-1]["evidence"]["comparedRefs"], 13)
+        for change in ({"Value": "1k"}, {"Manufacturer Part": "part"}, {"Supplier Part": "C1"}, {"Footprint": "R0603"}):
+            with self.subTest(change=change):
+                self.assertEqual(compare(**change)["status"], "fail")
+        pcb["components"]["U42"]["padCount"] = 2
+        self.assertEqual(compare()["status"], "fail")
+
     def test_real_exports_and_both_wrong_variants(self):
         for name, count in (("basis", 13), ("r2-dnp", 12)):
             result = check_order_bom(snapshot(name), upload(name))

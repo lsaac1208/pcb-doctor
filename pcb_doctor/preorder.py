@@ -8,6 +8,7 @@ only after ``clean_cpl(..., approve=True)`` and only outside the source tree.
 from __future__ import annotations
 
 import hashlib
+import io
 import os
 import re
 import struct
@@ -16,11 +17,13 @@ import zipfile
 from pathlib import Path
 
 from . import EvidenceError, bom_items
+from .gerber_binding import probe_checks
+from .gerber_geometry import layer_label
 from .order_bom import COMPARED_FIELDS, check_order_bom
 from .order_trace import evaluate_intent, evaluate_order_intent, trace_order, validate_intent
 from .pack_check import check_parsed_pack, check_production_pack, parse_cpl_bytes
 from .placement_compare import compare_reference_placements
-from .pcb_sync import check_pcb_sync, inspect_project_pcb
+from .pcb_sync import check_inspected_pcb, inspect_project_pcb, is_process_mark
 from .rules import audit
 
 
@@ -63,21 +66,53 @@ class _ArchiveIssue(Exception):
         self.evidence = evidence or {}
 
 
-def check_gerber_archive(gerber_path) -> dict:
-    """Validate a fabrication ZIP without extracting it to disk."""
+def check_gerber_archive(gerber_path, *, pcb_data=None) -> dict:
+    """Check ZIP structure and, when available, the selected native PCB evidence."""
     try:
         path = Path(gerber_path)
     except TypeError:
         return _gerber_report([_archive_check("unknown", "Gerber 路径无效。")])
     try:
-        members = _read_archive(path)
+        receipt = {"path": str(path)}
+        members = _read_archive(path, receipt)
     except _ArchiveIssue as issue:
         hint = "重新导出未加密、路径安全且体积在限制内的 Gerber ZIP。"
         return _gerber_report([
             _archive_check(issue.status, issue.message, evidence=issue.evidence, hint=hint),
         ], path)
     checks = [_role_check(role, members) for role in _ROLE_ORDER]
-    return _gerber_report(checks, path)
+    if pcb_data is not None:
+        checks.append(_stack_check(members, pcb_data))
+        titles = {"GERBER-BOARD": "飞针表与 PCB 的关联", "GERBER-PADS": "外层铜焊盘位置",
+                  "GERBER-CONTOUR": "板框与开槽轮廓", "GERBER-PTH": "镀通孔位置和孔径"}
+        for key, (status, message, evidence) in probe_checks(members, pcb_data).items():
+            check = _gerber_check(key, titles[key], status, message, evidence=evidence,
+                                  hint="从同一版 PCB 重新导出完整的嘉立创 Gerber 和飞针表。")
+            check["standardRef"] = "同版 PCB 的原生放置、飞针表、板框与镀通孔。坐标与尺寸逐项容差 0.001 mm。"
+            checks.append(check)
+    report = _gerber_report(checks, path)
+    report["receipt"] = receipt
+    return report
+
+
+def _stack_check(members, pcb):
+    layers = pcb.get("innerCopperLayers")
+    inner = [(int(role[6:]), member) for member in members for role in member["roles"]
+             if role.startswith("inner-")]
+    actual = sorted(n for n, _ in inner)
+    expected = list(range(1, len(layers) + 1)) if layers is not None else None
+    invalid = [m["name"] for n, m in inner if not _content_ok(m["data"], "gerber")
+               or layer_label(m["data"]) not in ("", f"InnerLayer{n}")]
+    if expected is None:
+        status, message = "unknown", "PCB 未提供可识别的内铜启用状态。"
+    elif expected != actual or invalid:
+        status, message = "fail", f"PCB 要求的内铜序号为 {expected}，ZIP 中为 {actual}，异常文件 {invalid}。"
+    else:
+        status, message = "pass", f"PCB 启用 {len(expected) + 2} 层铜，内铜文件数量、序号与格式一致。"
+    return _gerber_check("GERBER-STACK", "PCB 层叠与内铜文件", status, message,
+                         evidence={"enabledLayerIds": layers, "expected": expected,
+                                   "actual": actual, "invalidFiles": invalid},
+                         hint="核对 PCB 层叠，重新导出全部 .G1 至 .Gn 内铜文件。")
 
 
 def clean_cpl(evidence, cpl_path, out_path, *, approve=False, project_path=None, pcb_name=None,
@@ -101,6 +136,8 @@ def clean_cpl(evidence, cpl_path, out_path, *, approve=False, project_path=None,
     )
     if guard:
         return _halt(approve, guard)
+    if resolved_dest.exists():
+        return _halt(approve, "输出文件已存在，请为清洗结果指定新路径。")
 
     try:
         raw = source.read_bytes()
@@ -124,8 +161,11 @@ def clean_cpl(evidence, cpl_path, out_path, *, approve=False, project_path=None,
             sourceSha256Before=digest, encoding=encoding,
         )
 
-    removed, remove_lines = _rows_to_remove(parsed["rows"], effective, omitted)
-    kept_count = sum(1 for row in parsed["rows"] if row["line"] not in {item["line"] for item in removed})
+    pcb_data, inspect_error = _load_pcb(project_path, pcb_name)
+    if inspect_error:
+        return _halt(approve, f"无法确认 PCB 放置及工艺标记，{inspect_error}", sourceSha256Before=digest)
+    removed, remove_lines = _rows_to_remove(parsed["rows"], effective, omitted, pcb_data)
+    kept_count = len(parsed["rows"]) - len(removed)
     duplicates = _kept_duplicates(parsed["rows"], removed)
     if duplicates:
         shown = "、".join(duplicates)
@@ -133,97 +173,50 @@ def clean_cpl(evidence, cpl_path, out_path, *, approve=False, project_path=None,
             approve, f"删除目标行后仍有重复位号：{shown}，无法安全清洗。",
             sourceSha256Before=digest, encoding=encoding, keptCount=kept_count, removedRows=removed,
         )
-    pcb_data, inspect_error = _load_pcb(project_path, pcb_name)
     if not removed:
         message = _idle_message(evidence, source, pcb_data, inspect_error)
         return _halt(
             approve, message, sourceSha256Before=digest, encoding=encoding, keptCount=kept_count,
         )
 
-    preview = {
-        "status": "dry-run",
-        "preconditionsPassed": True,
-        "message": _preview_message(removed),
-        "sourceSha256Before": digest,
-        "encoding": encoding,
-        "keptCount": kept_count,
-        "removedRows": removed,
-    }
-    if not approve:
-        return preview
-
-    existed_before = resolved_dest.exists() if resolved_dest is not None else False
+    context = {"sourceSha256Before": digest, "encoding": encoding,
+               "keptCount": kept_count, "removedRows": removed}
     try:
-        if hashlib.sha256(source.read_bytes()).hexdigest() != digest:
-            return _halt(
-                True, "清洗前源贴片坐标已变化，拒绝写入。",
-                sourceSha256Before=digest, encoding=encoding, keptCount=kept_count, removedRows=removed,
-            )
         payload = _encode_cpl(encoding, _drop_lines(text, remove_lines))
-        written_path = atomic_write_bytes(
-            destination,
-            payload,
-            protected_paths=all_protected,
-            project_path=project_path,
-            suffix=".csv",
-        )
-    except (OSError, EvidenceError, UnicodeError, ValueError, RuntimeError) as exc:
-        # Never unlink a pre-existing destination if atomic replacement did not succeed.
-        return _halt(
-            True, f"写入清洗后的贴片坐标失败：{exc}",
-            sourceSha256Before=digest, encoding=encoding, keptCount=kept_count, removedRows=removed,
-        )
+        candidate = parse_cpl_bytes(payload)
+        after = check_parsed_pack(evidence, candidate, destination, pcb_data=pcb_data)
+    except (EvidenceError, ValueError, TypeError) as exc:
+        return _halt(approve, f"清洗候选文件无法复检，{exc}", **context)
+    context["afterReport"] = after
+    if after["status"] != "pass":
+        return _halt(approve, "移除目标行后仍有异常或未核验项，未写出文件。", **context)
+    if not approve:
+        return dict(context, status="dry-run", preconditionsPassed=True, message=_preview_message(removed))
+
+    def verify_source():
+        if source.is_symlink() or hashlib.sha256(source.read_bytes()).hexdigest() != digest:
+            raise EvidenceError("源贴片坐标已变化，拒绝写入。")
 
     try:
-        after_digest = hashlib.sha256(source.read_bytes()).hexdigest()
-    except OSError as exc:
-        if not existed_before:
-            _discard_output(written_path)
-        return _halt(True, f"无法复核源贴片坐标：{exc.strerror or exc}", sourceSha256Before=digest, encoding=encoding)
-    if after_digest != digest:
-        if not existed_before:
-            _discard_output(written_path)
-        return _halt(
-            True, "写入期间源贴片坐标发生变化，已拒绝确认输出。",
-            sourceSha256Before=digest, sourceSha256After=after_digest, sourceUnchanged=False,
-            encoding=encoding, keptCount=kept_count, removedRows=removed,
-        )
-    try:
-        output_sha = hashlib.sha256(written_path.read_bytes()).hexdigest()
-        after = check_production_pack(evidence, written_path, pcb_data=pcb_data)
-    except (EvidenceError, OSError, ValueError, TypeError) as exc:
-        return _halt(
-            True, f"清洗后的贴片坐标无法复检：{exc}",
-            sourceSha256Before=digest, sourceSha256After=after_digest, sourceUnchanged=True,
-            encoding=encoding, keptCount=kept_count, removedRows=removed, outputPath=str(destination),
-        )
-    status = "unknown" if inspect_error else after["status"]
-    message = _wrote_message(removed, status, inspect_error)
-    return {
-        "status": status,
-        "preconditionsPassed": True,
-        "message": message,
-        "sourceSha256Before": digest,
-        "sourceSha256After": after_digest,
-        "sourceUnchanged": True,
-        "encoding": encoding,
-        "keptCount": kept_count,
-        "removedRows": removed,
-        "afterReport": after,
-        "outputSha256": output_sha,
-        "outputPath": str(destination),
-    }
+        atomic_write_bytes(destination, payload, protected_paths=all_protected, project_path=project_path,
+                           suffix=".csv", exclusive=True, before_publish=verify_source)
+    except (OSError, EvidenceError, ValueError, RuntimeError) as exc:
+        return _halt(True, f"写入清洗后的贴片坐标失败，{exc}", **context)
+    shown = "、".join(item["designator"] for item in removed)
+    return dict(context, status="pass", preconditionsPassed=True,
+                message=f"移除 {len(removed)} 行（{shown}）后复检通过，已新建坐标文件。",
+                sourceSha256After=digest, sourceUnchanged=True,
+                outputSha256=hashlib.sha256(payload).hexdigest(), outputPath=str(destination))
 
 
 def run_preorder(evidence, *, project_path=None, cpl_path=None, gerber_path=None,
                  connector=None, ground="GND", pcb_name=None, bom_path=None,
-                 compare_variants=(), reference_cpl=None, intent=None) -> dict:
+                 compare_variants=(), reference_cpl=None, intent=None, require_full=False) -> dict:
     """Run audit plus the optional sync, CPL, and Gerber stages as one report."""
     stages = {}
     checks = []
     files = {}
     bom_payload = parsed = bom_report = pack_report = None
-    confirmed_conflict = False
     if intent is not None:
         validate_intent(intent)
     if compare_variants and (bom_path is None or cpl_path is None):
@@ -237,16 +230,15 @@ def run_preorder(evidence, *, project_path=None, cpl_path=None, gerber_path=None
     pcb_data = None
     inspect_error = None
     if project_path is not None:
-        sync_report = check_pcb_sync(evidence if isinstance(evidence, dict) else {}, project_path, pcb_name=pcb_name)
+        pcb_data, inspect_error = _load_pcb(project_path, pcb_name)
+        sync_report = check_inspected_pcb(evidence, pcb_data, inspect_error=inspect_error)
         stages["pcb-sync"] = _stage_view(sync_report)
         checks.extend(sync_report.get("checks") or [])
-        pcb_data, inspect_error = _load_pcb(project_path, pcb_name)
 
     if bom_path is not None:
         bom_payload = _capture_order_file(bom_path, files, "bom")
-        bom_report = check_order_bom(evidence, bom_payload)
+        bom_report = check_order_bom(evidence, bom_payload, pcb_data=pcb_data)
         files["bom"]["comparedFields"] = ["Designator", "Quantity", *COMPARED_FIELDS]
-        confirmed_conflict = bom_report["status"] == "fail"
         stages["order-bom"] = _stage_view(_with_checks(bom_report, bom_report["checks"]))
         checks.extend(bom_report["checks"])
 
@@ -270,11 +262,12 @@ def run_preorder(evidence, *, project_path=None, cpl_path=None, gerber_path=None
         stages["placement-centers"] = _stage_view(_with_checks(geometry, geometry["checks"]))
         stages["placement-centers"]["status"] = geometry["status"]
         stages["placement-centers"]["coverage"] = geometry["coverage"]
-        confirmed_conflict |= geometry["status"] == "fail"
         checks.extend(geometry["checks"])
 
     if gerber_path is not None:
-        gerber_report = check_gerber_archive(gerber_path)
+        gerber_report = check_gerber_archive(gerber_path, pcb_data=pcb_data)
+        files["gerber"] = gerber_report.get("receipt", {"path": str(gerber_path),
+                                                         "error": gerber_report["checks"][0]["message"]})
         stages["gerber"] = _stage_view(gerber_report)
         checks.extend(gerber_report.get("checks") or [])
 
@@ -284,13 +277,10 @@ def run_preorder(evidence, *, project_path=None, cpl_path=None, gerber_path=None
     if compare_variants:
         trace = trace_order(evidence, compare_variants, bom_payload=bom_payload, parsed_cpl=parsed,
                             target_design=audit_report, target_bom=bom_report,
-                            connector=connector, ground=ground, intent=intent)
+                            connector=connector, ground=ground, intent=intent, pcb_data=pcb_data)
         report["orderTrace"] = trace
         checks.append(_decision_check("TRACE", "订单变体对照", trace["status"], trace["message"],
                                       {"classification": trace["classification"]}))
-        confirmed_conflict |= trace["status"] == "fail"
-        if pack_report["status"] == "fail" and bom_report["status"] != "unknown":
-            confirmed_conflict = True
     if intent is not None:
         design_intent = evaluate_intent(intent, evidence, audit_report)
         protected = set(intent.get("mustOmit", []))
@@ -311,7 +301,8 @@ def run_preorder(evidence, *, project_path=None, cpl_path=None, gerber_path=None
             if trace and trace["classification"] in ("target", "other-variant"):
                 match = next(r["intent"] for r in trace["candidates"] if r["bom"] == r["cpl"] == "pass")
             elif not trace and bom_report and bom_report["status"] == "pass" and pack_report:
-                population_checks = [c for c in pack_report["checks"] if c["ruleId"] != "R-CPL-PLACEMENT"]
+                population_checks = [c for c in pack_report["checks"]
+                                     if c["ruleId"] not in ("R-CPL-PLACEMENT", "R-CPL-PCB-CENTER")]
                 if population_checks and all(c["status"] == "pass" for c in population_checks):
                     match = design_intent
             shipment = evaluate_order_intent(design_intent, bom_payload, parsed, match)
@@ -320,43 +311,60 @@ def run_preorder(evidence, *, project_path=None, cpl_path=None, gerber_path=None
             message = "发单文件与场景要求相符。" if not unresolved else "发单文件需复核：" + "、".join(unresolved)
             checks.append(_decision_check("SHIPMENT-INTENT", "待发订单 · " + intent["name"],
                                           shipment["status"], message, {"requirements": shipment["requirements"]}))
-            confirmed_conflict |= shipment["status"] == "fail"
     if trace and trace["classification"] != "target":
         hold = "请先确认生产目标并核对订单文件，再重新生成修复建议。"
         repair_plan = dict(repair_plan, applicable=False, actions=[], holdReason=hold)
-        independent = {"R-GERBER-PACK", "R-CPL-PLACEMENT", "R-CPL-CENTER"}
+        independent = {"R-GERBER-PACK", "R-CPL-PLACEMENT", "R-CPL-CENTER", "R-CPL-PCB-CENTER"}
         checks = [dict(c, fixable=False, fixHint=hold)
                   if c["ruleId"] not in independent and c["status"] != "pass" and (c["fixHint"] or c["fixable"])
                   else c for c in checks]
+    report["orderFiles"] = files
+
+    def scope(stage, *, rule=None, identifier=None):
+        if "pcb-sync" not in stages or stage not in stages:
+            return "not-requested"
+        return _strictest(c["status"] for c in checks if c["ruleId"] == rule or c["id"] == identifier)
+
+    report["verificationScope"] = {
+        "shipmentBom": stages.get("order-bom", {}).get("status", "not-requested"),
+        "shipmentCpl": stages.get("pack-check", {}).get("status", "not-requested"),
+        "referencePlacement": stages.get("placement-centers", {}).get("status", "not-requested"),
+        "pcbOrientation": scope("pack-check", rule="R-CPL-PLACEMENT"),
+        "pcbCenters": scope("pack-check", rule="R-CPL-PCB-CENTER"),
+        "gerberIdentity": scope("gerber", identifier="GERBER-BOARD"),
+        "gerberCopperPads": scope("gerber", identifier="GERBER-PADS"),
+        "gerberStack": scope("gerber", identifier="GERBER-STACK"),
+        "gerberContour": scope("gerber", identifier="GERBER-CONTOUR"),
+        "gerberPlatedHoles": scope("gerber", identifier="GERBER-PTH"),
+        "referencePlacementFields": ["Designator", "Mid X", "Mid Y", "Layer", "Rotation"]
+                                    if reference_cpl is not None else [],
+    }
+    required_stages = ("audit", "pcb-sync", "order-bom", "pack-check", "gerber")
+    missing = [stage for stage in required_stages if stage not in stages]
+    required_scope = ("pcbOrientation", "pcbCenters", "gerberIdentity", "gerberCopperPads",
+                      "gerberStack", "gerberContour", "gerberPlatedHoles")
+    unmet = [k for k in required_scope if report["verificationScope"][k] != "pass"]
+    stage_status = _strictest(item["status"] for item in stages.values())
+    if require_full and (missing or (unmet and stage_status == "pass")):
+        message = "缺少发单核验阶段：" + "、".join(missing) if missing else "未能完成核验：" + "、".join(unmet)
+        checks.append(_decision_check("COVERAGE", "发单证据完整性", "unknown", message,
+                                      {"missingStages": missing, "unverifiedScope": unmet}))
     unique = _unique_checks(checks)
     check_status, score, summary = _score(unique)
-    stage_status = _strictest(item["status"] for item in stages.values())
+    status = _strictest((stage_status, check_status))
     report.update(
         schema=PREORDER_SCHEMA,
-        status="fail" if confirmed_conflict else _strictest((stage_status, check_status)),
+        status=status,
         healthScore=score,
         summary=summary,
         checks=unique,
         stages=stages,
         repairPlan=repair_plan,
+        requireFull=require_full,
+        completeness="partial" if missing else "full",
+        missingStages=missing,
+        orderVerified=not missing and status == "pass" and not unmet,
     )
-    report["orderFiles"] = files
-    pcb_orientation = "not-requested"
-    if project_path is not None and cpl_path is not None:
-        pcb_orientation = _strictest(c["status"] for c in checks if c["ruleId"] == "R-CPL-PLACEMENT")
-    report["verificationScope"] = {
-        "shipmentBom": stages.get("order-bom", {}).get("status", "not-requested"),
-        "shipmentCpl": stages.get("pack-check", {}).get("status", "not-requested"),
-        "referencePlacement": stages.get("placement-centers", {}).get("status", "not-requested"),
-        "pcbOrientation": pcb_orientation,
-        "referencePlacementFields": ["Designator", "Mid X", "Mid Y", "Layer", "Rotation"]
-                                    if reference_cpl is not None else [],
-    }
-    required_stages = ("audit", "pcb-sync", "pack-check", "gerber")
-    report["completeness"] = (
-        "full" if all(stage in stages for stage in required_stages) else "partial"
-    )
-    report["missingStages"] = [stage for stage in required_stages if stage not in stages]
     return report
 
 
@@ -431,15 +439,9 @@ def _gerber_check(identifier, title, status, message, *, severity="critical", ev
     }
 
 
-def _inspect_eocd(path: Path, size: int) -> None:
+def _inspect_eocd(data: bytes) -> None:
     """Inspect ZIP End-of-Central-Directory before ZipFile loads metadata."""
-    window = min(size, 65557)
-    try:
-        with path.open("rb") as handle:
-            handle.seek(size - window)
-            tail = handle.read(window)
-    except OSError as exc:
-        raise _ArchiveIssue("unknown", f"无法读取 Gerber 压缩包：{exc.strerror or exc}") from exc
+    tail = data[-65557:]
     pos = tail.rfind(b"PK\x05\x06")
     if pos < 0 or pos + 22 > len(tail):
         return
@@ -454,7 +456,7 @@ def _inspect_eocd(path: Path, size: int) -> None:
         )
 
 
-def _read_archive(path: Path) -> list[dict]:
+def _read_archive(path: Path, receipt: dict) -> list[dict]:
     try:
         if not path.is_file():
             raise _ArchiveIssue("unknown", "找不到 Gerber 压缩包，或路径不是文件。")
@@ -470,9 +472,14 @@ def _read_archive(path: Path) -> list[dict]:
         raise
     except OSError as exc:
         raise _ArchiveIssue("unknown", f"无法读取 Gerber 压缩包：{exc.strerror or exc}") from exc
-    _inspect_eocd(path, size)
     try:
-        with zipfile.ZipFile(path) as archive:
+        with path.open("rb") as stream:
+            data = stream.read(MAX_ARCHIVE_BYTES + 1)
+        if len(data) != size:
+            raise _ArchiveIssue("unknown", "读取时 Gerber 压缩包大小发生变化。")
+        receipt.update(sha256=hashlib.sha256(data).hexdigest(), bytes=size)
+        _inspect_eocd(data)
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
             infos = archive.infolist()
             if len(infos) > MAX_MEMBERS:
                 raise _ArchiveIssue("unknown", f"ZIP 成员超过 {MAX_MEMBERS} 个，拒绝清点。")
@@ -605,6 +612,10 @@ def _classify(basename: str) -> set[str]:
     """
     name = basename.lower()
     extension = name.rsplit(".", 1)[-1] if "." in name else ""
+    if name == "flyingprobetesting.json":
+        return {"probe"}
+    if re.fullmatch(r"g\d{1,3}", extension):
+        return {f"inner-{int(extension[1:])}"}
     if extension == "gtl":
         return {"top-cu"}
     if extension == "gbl":
@@ -640,6 +651,9 @@ def _role_check(spec: tuple, members: list[dict]) -> dict:
     matched = [item for item in members if role in item["roles"]]
     names = [item["name"] for item in matched]
     evidence = {"files": names, "bytes": sum(len(item["data"]) for item in matched)}
+    if len(matched) > 1 and role != "drill":
+        return _gerber_check(identifier, title, "unknown", f"{title}有多个候选，无法确认要生产的文件。",
+                             evidence=evidence, hint="请只保留同一块板的唯一一份图层文件。")
     if not matched:
         if required:
             return _gerber_check(
@@ -652,6 +666,16 @@ def _role_check(spec: tuple, members: list[dict]) -> dict:
             severity="warning", evidence=evidence,
             hint="如需丝印，补上顶层丝印 Gerber 后重新打包。",
         )
+    expected_label = {"top-cu": "TopLayer", "bot-cu": "BottomLayer", "top-mask": "TopSolderMaskLayer",
+                      "bot-mask": "BottomSolderMaskLayer", "outline": "BoardOutlineLayer",
+                      "top-silk": "TopSilkscreenLayer"}.get(role)
+    if expected_label and b"G04 EasyEDA Pro " in matched[0]["data"][:2048]:
+        actual_label = layer_label(matched[0]["data"])
+        if actual_label != expected_label:
+            return _gerber_check(identifier, title, "fail" if actual_label else "unknown",
+                                 f"{title}的文件名与原生图层标记无法对应。",
+                                 evidence=dict(evidence, expectedLayer=expected_label, actualLayer=actual_label),
+                                 hint="核对图层名称、面别与导出文件，重新打包。")
     bad = [item["name"] for item in matched if not _content_ok(item["data"], kind)]
     if bad:
         shown = "、".join(bad)
@@ -853,14 +877,14 @@ def _assembly_sets(evidence) -> tuple[dict, set]:
     return effective, set(omitted)
 
 
-def _rows_to_remove(rows: list[dict], effective: dict, omitted: set) -> tuple[list[dict], set]:
+def _rows_to_remove(rows: list[dict], effective: dict, omitted: set, pcb_data=None) -> tuple[list[dict], set]:
     removed = []
     lines = set()
     for row in rows:
         ref = row["designator"]
         if ref in omitted:
             reason = "不装配位号残留（omittedRefs）"
-        elif ref not in effective:
+        elif ref not in effective and not is_process_mark(ref, (pcb_data or {}).get("components", {}).get(ref)):
             reason = "有效 BOM 中不存在的幽灵位号"
         else:
             continue
@@ -894,7 +918,7 @@ def _drop_lines(text: str, line_numbers: set) -> str:
 
 
 def atomic_write_bytes(destination: Path, payload: bytes, *, protected_paths=(),
-                       project_path=None, suffix: str = ".tmp") -> Path:
+                       project_path=None, suffix: str = ".tmp", exclusive=False, before_publish=None) -> Path:
     resolved_dest, guard = validate_output_path(
         destination, protected_paths=protected_paths, project_path=project_path,
     )
@@ -920,8 +944,15 @@ def atomic_write_bytes(destination: Path, payload: bytes, *, protected_paths=(),
             os.fsync(handle.fileno())
         if resolved_target.is_symlink():
             raise EvidenceError("输出路径不能是符号链接。")
-        os.replace(temp_name, resolved_target)
-        temp_name = None
+        if before_publish:
+            before_publish()
+        if exclusive:
+            # Atomic no-replace even if someone creates the name after preview.
+            # When the filesystem cannot link files, fail without falling back to replace.
+            os.link(temp_name, resolved_target)
+        else:
+            os.replace(temp_name, resolved_target)
+            temp_name = None
     finally:
         if temp_name is not None:
             try:
@@ -929,15 +960,6 @@ def atomic_write_bytes(destination: Path, payload: bytes, *, protected_paths=(),
             except OSError:
                 pass
     return resolved_target
-
-
-def _discard_output(destination: Path) -> None:
-    try:
-        if destination.is_symlink() or not destination.is_file():
-            return
-        destination.unlink()
-    except OSError:
-        return
 
 
 def _load_pcb(project_path, pcb_name):
@@ -966,14 +988,6 @@ def _idle_message(evidence, source: Path, pcb_data, inspect_error: str | None) -
 def _preview_message(removed: list[dict]) -> str:
     shown = "、".join(f"{item['designator']}@第{item['line']}行" for item in removed)
     return f"将移除 {len(removed)} 行（{shown}）。这是预览，未写入文件。"
-
-
-def _wrote_message(removed: list[dict], status: str, inspect_error: str | None) -> str:
-    shown = "、".join(item["designator"] for item in removed)
-    text = f"已移除 {len(removed)} 行（{shown}），并写入隔离坐标。复检状态 {status}。"
-    if inspect_error:
-        text += f" PCB 放置证据无法读取：{inspect_error}"
-    return text
 
 
 def _halt(approve: bool, message: str, **extra) -> dict:
@@ -1056,10 +1070,10 @@ def _score(checks: list[dict]) -> tuple[str, int, dict]:
     unknown = len(checks) - passed - failed
     critical = sum(item.get("status") == "fail" and item.get("severity") == "critical" for item in checks)
     warnings = sum(item.get("status") == "fail" and item.get("severity") == "warning" for item in checks)
-    if unknown:
-        status = "unknown"
-    elif failed:
+    if failed:
         status = "fail"
+    elif unknown:
+        status = "unknown"
     else:
         status = "pass"
     score = 100 - 25 * critical - 10 * warnings - 15 * unknown
@@ -1077,11 +1091,11 @@ def _score(checks: list[dict]) -> tuple[str, int, dict]:
 
 
 def _strictest(statuses) -> str:
-    rank = {"pass": 0, "fail": 1, "unknown": 2}
+    rank = {"pass": 0, "unknown": 1, "fail": 2}
     chosen = "pass"
     seen = False
     for status in statuses:
         seen = True
-        if rank.get(status, 2) >= rank.get(chosen, 2):
+        if rank.get(status, 1) >= rank.get(chosen, 1):
             chosen = status if status in rank else "unknown"
     return chosen if seen else "unknown"

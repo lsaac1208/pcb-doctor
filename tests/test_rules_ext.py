@@ -71,7 +71,27 @@ class ExtendedChecksTests(unittest.TestCase):
     def test_rule_catalog(self):
         self.assertEqual({rule: category for rule, (category, _) in EXT_RULES.items()}, {
             I2C: "i2c-bus", XTAL: "clock-integrity", RESET: "mcu-boot", LED: "led-protection",
+            "R-BUS-MODE": "bus-mode",
         })
+
+    def test_multiplexed_imu_requires_correlated_spi_peer_and_distinct_nets(self):
+        snapshot = json.loads((EXAMPLES / "badge-firmware/badge-snapshot.json").read_text(encoding="utf-8"))
+        parts = indexed_components(snapshot["netlist"])
+        imu, host = parts["U5"], parts["U1"]
+        results = run_checks(imu, host)
+        mode = next(i for i in results if i["ruleId"] == "R-BUS-MODE")
+        self.assertEqual(mode["evidence"]["peer"], "U1")
+        self.assertFalse(any(i["id"] in ("I2C-PULLUP-IMU_SCK", "I2C-PULLUP-IMU_MOSI") for i in results))
+        # A genuine I²C pin from another part on that same net still needs a pull-up.
+        mixed = run_checks(imu, host, i2c_chip("U9", "SDA", "IMU_MOSI"))
+        self.assertIn("I2C-PULLUP-IMU_MOSI", {i["id"] for i in mixed if i["status"] == "fail"})
+        for part, net in ((host, "IMU_MISO"), (imu, "IMU_CS")):
+            pin = next(p for p in part["pinInfoMap"].values() if p["net"] == net)
+            pin["net"] = "3V3"
+            results = run_checks(imu, host)
+            pin["net"] = net
+            self.assertNotIn("R-BUS-MODE", {c["ruleId"] for c in results})
+            self.assertIn("I2C-PULLUP-IMU_MOSI", {i["id"] for i in results})
 
     def test_all_existing_snapshots_have_no_false_reports(self):
         snapshots = ("usb-c-cc/basis", "usb-c-cc/r2-dnp", "power-mcu/healthy",

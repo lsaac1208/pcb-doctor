@@ -35,6 +35,9 @@ def bom_items(raw):
         raise EvidenceError("缺少 BOM 导出证据")
     delimiter = "\t" if "\t" in first_line else ","
     rows = csv.DictReader(io.StringIO(raw), delimiter=delimiter)
+    headers = [key.strip().casefold() for key in (rows.fieldnames or [])]
+    if len(set(headers)) != len(headers):
+        raise EvidenceError("BOM 包含重复表头")
     fields = ("Value", "Footprint", "Manufacturer Part", "Supplier Part")
     required = {"Designator", "Quantity", *fields}
     if not required.issubset(rows.fieldnames or []):

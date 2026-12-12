@@ -150,7 +150,7 @@ def _row(snapshot, design, bom, cpl):
 
 
 def trace_order(target, alternatives, *, bom_payload, parsed_cpl, target_design,
-                target_bom, connector=None, ground="GND", intent=None):
+                target_bom, connector=None, ground="GND", intent=None, pcb_data=None):
     """Report compatibility within the supplied candidate set, independently of design health."""
     result = {"status": "unknown", "classification": "inconclusive", "candidates": []}
     try:
@@ -160,8 +160,8 @@ def trace_order(target, alternatives, *, bom_payload, parsed_cpl, target_design,
 
     for index, snapshot in enumerate([target, *alternatives]):
         design = target_design if index == 0 else audit(snapshot, connector=connector, ground=ground)
-        bom = target_bom if index == 0 else check_order_bom(snapshot, bom_payload)
-        cpl = check_parsed_pack(snapshot, parsed_cpl, "")
+        bom = target_bom if index == 0 else check_order_bom(snapshot, bom_payload, pcb_data=pcb_data)
+        cpl = check_parsed_pack(snapshot, parsed_cpl, "", pcb_data=pcb_data, population_only=True)
         row = _row(snapshot, design, bom, cpl)
         if intent is not None:
             row["intent"] = evaluate_intent(intent, snapshot, design)

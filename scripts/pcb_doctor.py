@@ -4,7 +4,6 @@ import base64
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
@@ -14,7 +13,7 @@ import tempfile
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from pcb_doctor import EvidenceError, RD_OHMS, SCHEMA, bom_items, read_ohms
+from pcb_doctor import EvidenceError, SCHEMA, bom_items
 
 
 CAPTURE = Path(__file__).with_name("easyeda_capture.js").resolve()
@@ -25,13 +24,24 @@ EDA_STARTUP_HINT = (
 )
 
 
-def eda_call(executable, *args):
+def eda_call(executable, *args, timeout=75):
     env = os.environ.copy()
     env.pop("ELECTRON_RUN_AS_NODE", None)
+    command = [str(executable), *args]
     try:
-        result = subprocess.run(
-            [str(executable), *args], capture_output=True, encoding="utf-8", env=env, timeout=75
-        )
+        if sys.platform == "darwin" and args[:1] == ("open",):
+            # A cold-started Electron owner inherits pipes. Waiting for EOF
+            # would time out long after the command has returned its session.
+            with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+                result = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
+                                        start_new_session=True, env=env, timeout=timeout)
+                if result.stdout is None:
+                    out.seek(0)
+                    err.seek(0)
+                    result.stdout = out.read().decode("utf-8", "replace")
+                    result.stderr = err.read().decode("utf-8", "replace")
+        else:
+            result = subprocess.run(command, capture_output=True, encoding="utf-8", env=env, timeout=timeout)
     except subprocess.TimeoutExpired as error:
         raise EvidenceError(f"嘉立创 EDA 调用超时（{error.timeout} 秒）。{EDA_STARTUP_HINT}") from error
     try:
@@ -48,6 +58,32 @@ def eda_call(executable, *args):
             message = f"{message}。{EDA_STARTUP_HINT}"
         raise EvidenceError(message)
     return envelope["value"]
+
+
+def _close_scratch_sessions(executable, copy):
+    """Only recover a headless CLI session for this fresh temporary project."""
+    try:
+        if not eda_call(executable, "doctor", timeout=5).get("connected"):
+            return
+        for item in eda_call(executable, "session", "list", timeout=5):
+            if (isinstance(item, dict) and item.get("status") == "alive" and item.get("origin") == "cli"
+                    and item.get("headless") is True and item.get("sessionId") and item.get("path")
+                    and Path(item["path"]).resolve() == copy.resolve()):
+                eda_call(executable, "session", "close", "--session", item["sessionId"], "--destroy", timeout=10)
+    except (EvidenceError, OSError, ValueError, KeyError, AttributeError, TypeError, subprocess.TimeoutExpired) as exc:
+        print(f"临时会话回收未能确认，{exc}", file=sys.stderr)
+
+
+def _open_scratch(executable, copy):
+    try:
+        session = eda_call(executable, "open", "--path", str(copy), "--headless", "true")
+        if (not isinstance(session, dict) or not session.get("sessionId") or not session.get("path")
+                or session.get("headless", True) is not True or Path(session["path"]).resolve() != copy.resolve()):
+            raise EvidenceError("EDA 会话没有打开指定的临时工程副本")
+        return session
+    except (EvidenceError, OSError, ValueError, KeyError, AttributeError, TypeError, subprocess.TimeoutExpired):
+        _close_scratch_sessions(executable, copy)
+        raise
 
 
 def selected_variant(capture, requested):
@@ -169,6 +205,8 @@ def write_cpl(destination, encoded):
 
 
 def collect(project, schematic, requested_variant, executable, *, cpl_out=None, pcb_name=None):
+    from pcb_doctor.repair import schematic_digest
+
     project = project.resolve(strict=True)
     if project.suffix.lower() != ".eprj3" or not project.is_file():
         raise EvidenceError("请选择嘉立创 EDA 的 .eprj3 工程索引")
@@ -187,15 +225,14 @@ def collect(project, schematic, requested_variant, executable, *, cpl_out=None, 
             if source.is_dir():
                 shutil.copytree(source, copy.parent / folder)
 
-        session = eda_call(executable, "open", "--path", str(copy), "--headless", "true")
+        sheet_sha = schematic_digest(copy.parent)
+        session = _open_scratch(executable, copy)
         session_id = session["sessionId"]
         invoke = (
             "invoke", "--session", session_id, "--ext-uuid", "eda",
             "--timeout", "60000", "--code-file", str(CAPTURE),
         )
         try:
-            if Path(session["path"]).resolve() != copy.resolve():
-                raise EvidenceError("EDA 会话没有打开临时工程副本")
             params = {"schematic": schematic, "projectPath": session["path"]}
             raw = eda_call(executable, *invoke, "--args", json.dumps(params))
             variant = selected_variant(raw, requested_variant)
@@ -210,6 +247,7 @@ def collect(project, schematic, requested_variant, executable, *, cpl_out=None, 
                 "edaVersion": raw["edaVersion"],
                 "project": project.name,
                 "schematic": raw["schematic"],
+                "schematicSha256": sheet_sha,
                 "variant": variant,
                 "netlist": raw["netlist"],
                 "basisBom": raw["basisBom"],
@@ -230,71 +268,32 @@ def collect(project, schematic, requested_variant, executable, *, cpl_out=None, 
                 eda_call(executable, "session", "close", "--session", session_id, "--destroy")
             except (EvidenceError, OSError, subprocess.TimeoutExpired) as error:
                 print(f"关闭临时 EDA 会话失败：{error}", file=sys.stderr)
+                _close_scratch_sessions(executable, copy)
 
 
 def check(evidence, connector, ground):
     if evidence.get("schema") != SCHEMA or evidence["netlist"].get("version") != "2.0.0":
         raise EvidenceError("证据或嘉立创原理图网表格式不受支持")
+    from pcb_doctor.rules import indexed_components, usb_checks
+
     basis, effective = checked_boms(evidence)
-    components = {}
-    for component in evidence["netlist"]["components"].values():
-        ref = component["props"].get("Designator")
-        if not ref:
-            continue
-        if ref in components:
-            raise EvidenceError(f"网表位号重复：{ref}")
-        components[ref] = component
-    if connector not in components or connector not in effective:
-        raise EvidenceError(f"网表或目标 BOM 缺少受电接口 {connector}")
-
-    connector_pins = list(components[connector]["pinInfoMap"].values())
-    if not any(pin["name"].upper() == "GND" and pin["net"] == ground for pin in connector_pins):
-        raise EvidenceError(f"接口 {connector} 的 GND 引脚无法与指定网络 {ground} 对应")
-    pins = {}
-    for role in ("CC1", "CC2"):
-        matches = [pin for pin in connector_pins if pin["name"].upper() == role]
-        if len(matches) != 1:
-            raise EvidenceError(f"不能在 {connector} 上唯一识别 {role}")
-        pins[role] = matches[0]
-
+    components = indexed_components(evidence["netlist"])
+    roles = {pin["number"]: pin["name"].upper()
+             for pin in components.get(connector, {}).get("pinInfoMap", {}).values()}
     findings = []
-    tied = pins["CC1"]["net"] and pins["CC1"]["net"] == pins["CC2"]["net"]
-    for role, pin in pins.items():
-        net = pin["net"]
-        result = {"role": role, "pin": f'{connector}.{pin["number"]}', "net": net}
-        if tied or not net or net == ground:
-            findings.append(dict(result, status="fail", message="CC 引脚缺少独立受电网络"))
-            continue
-
-        resistors = []
-        for ref, component in components.items():
-            terminals = list(component["pinInfoMap"].values())
-            if re.fullmatch(r"R\d+", ref) and len(terminals) == 2:
-                if {terminal["net"] for terminal in terminals} == {net, ground}:
-                    resistors.append(ref)
-        if len(resistors) != 1:
-            findings.append(dict(result, status="unknown", message="无法唯一识别分立下拉电阻"))
-            continue
-
-        ref = resistors[0]
-        result["resistor"] = ref
-        if ref not in basis:
-            findings.append(dict(result, status="unknown", message="基础 BOM 缺少该位号"))
-        elif ref not in effective:
-            findings.append(dict(result, status="fail", message="该变体明示不装配必需的下拉电阻"))
-        else:
-            part = effective[ref]
-            props = components[ref]["props"]
-            value = read_ohms(part["Value"])
-            result.update(value=part["Value"], supplierPart=part["Supplier Part"])
-            if (value is None or value != read_ohms(str(props.get("Value", "")))
-                    or not part["Supplier Part"] or part["Supplier Part"] != props.get("Supplier Part")):
-                findings.append(dict(result, status="unknown", message="网表与 BOM 的电阻取值或料号无法对应"))
-            elif value != RD_OHMS:
-                findings.append(dict(result, status="fail", message="下拉电阻的标称值应为 5.1 kΩ"))
-            else:
-                findings.append(dict(result, status="pass", message="找到独立 5.1 kΩ 下拉及装配记录"))
-
+    for item in usb_checks(components, basis, effective, set(evidence["omittedRefs"]), connector, ground):
+        target, detail = item["target"], item["evidence"]
+        pin = target.get("pin")
+        if not pin:
+            raise EvidenceError(item["message"])
+        row = {"role": roles[pin.rsplit(".", 1)[1]], "pin": pin, "net": target["net"],
+               "status": item["status"], "message": item["message"]}
+        if target["designator"] != connector:
+            row["resistor"] = target["designator"]
+            if detail.get("effectivePresent"):
+                row.update(value=detail["value"], supplierPart=detail["supplierPart"])
+        findings.append(row)
+    findings.sort(key=lambda item: item["role"])
     statuses = {finding["status"] for finding in findings}
     status = "pass"
     if "fail" in statuses:
@@ -381,7 +380,7 @@ def main():
 
     preorder = commands.add_parser("pre-order", help="一键投板总检：原理图 × 变体 × PCB 同步 × 贴片坐标 × Gerber 归档")
     preorder.add_argument("evidence", type=Path)
-    preorder.add_argument("--project", type=Path, help="可选 .eprj3 工程路径（启用 PCB 同步与 CPL 角度/图层校验）")
+    preorder.add_argument("--project", type=Path, help="可选 .eprj3 工程路径（启用 PCB 同步与 CPL 中心、角度、图层校验）")
     preorder.add_argument("--cpl", type=Path, help="可选贴片坐标 CPL 路径")
     preorder.add_argument("--bom", type=Path, help="实际准备发单的嘉立创 BOM 文件")
     preorder.add_argument("--compare-variant", type=Path, action="append", default=[],
@@ -389,6 +388,7 @@ def main():
     preorder.add_argument("--reference-cpl", type=Path, help="同版同坐标系的已批准 CPL，复核位号、中心、顶底层和旋转")
     preorder.add_argument("--intent", type=Path, help="装配和功能意图 JSON（pcb-doctor/order-intent/v1）")
     preorder.add_argument("--gerber", type=Path, help="可选 Gerber ZIP 归档路径")
+    preorder.add_argument("--require-full", action="store_true", help="要求完整发单核验。缺项返回 unknown，已确认冲突仍返回 fail")
     preorder.add_argument("--connector")
     preorder.add_argument("--ground", default="GND")
     preorder.add_argument("--pcb", help="可选 PCB 名称")
@@ -528,6 +528,7 @@ def main():
                 reference_cpl=args.reference_cpl,
                 compare_variants=[read_json(p) for p in args.compare_variant],
                 intent=intent,
+                require_full=args.require_full,
             )
             if args.html_out is not None:
                 from pcb_doctor.report_html import render_html_report

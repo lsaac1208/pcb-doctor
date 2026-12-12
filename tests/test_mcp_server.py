@@ -108,7 +108,7 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(response["result"], {
             "protocolVersion": "2025-03-26",
             "capabilities": {"tools": {}},
-            "serverInfo": {"name": "pcb-doctor", "version": "0.6.1"},
+            "serverInfo": {"name": "pcb-doctor", "version": "0.6.2"},
         })
         fallback = handle_message(request("initialize", {"protocolVersion": "2099-01-01"}, 2))
         self.assertEqual(fallback["result"]["protocolVersion"], "2024-11-05")
@@ -390,6 +390,21 @@ class ToolTests(unittest.TestCase):
             self.assertEqual(cleaned["status"], "dry-run")
             self.assertTrue(cleaned["preconditionsPassed"])
             self.assertFalse(preview_out.exists())
+
+    def test_preorder_require_full_rejects_incomplete_or_invalid_parameters(self):
+        demo = ROOT / "examples" / "demo-board"
+        args = {"evidence_path": str(demo / "basis.json"), "require_full": True}
+        data, _ = structured(call_tool("pcb_doctor_pre_order", args))
+        self.assertEqual((data["status"], data["orderVerified"]), ("unknown", False))
+        for invalid in (None, "false", 1, [], {}):
+            reply = call_tool("pcb_doctor_pre_order", dict(args, require_full=invalid))
+            self.assertEqual(reply["error"]["code"], -32602)
+        args.update(project_path=str(next((demo / "project").glob("*.eprj3"))),
+                    bom_path=str(demo / "bom-basis.csv"), cpl_path=str(demo / "cpl-basis-utf16.csv"),
+                    gerber_path=str(demo / "gerber.zip"))
+        result, error = structured(call_tool("pcb_doctor_pre_order", args))
+        self.assertFalse(error)
+        self.assertEqual((result["status"], result["orderVerified"]), ("pass", True))
 
     def test_jsonrpc_envelope_batch_and_bad_frames(self):
         self.assertEqual(handle_message({})["error"]["code"], -32600)

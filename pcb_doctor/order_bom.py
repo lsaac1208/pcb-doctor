@@ -5,6 +5,7 @@ import io
 
 from . import SCHEMA, EvidenceError, bom_items
 from .pack_check import _DESIGNATOR, _load_assembly
+from .pcb_sync import is_process_mark
 from .rules import bom_checks, indexed_components
 
 
@@ -18,6 +19,7 @@ _TITLES = {
     "EXTRA": "发单 BOM 多料",
     "DRIFT": "发单 BOM 物料属性偏差",
     "MATCH": "发单 BOM 核对",
+    "MARK": "PCB 非采购工艺标记",
 }
 
 
@@ -131,7 +133,7 @@ def read_order_bom(payload):
     return bom_items(raw), lines
 
 
-def check_order_bom(evidence: dict, payload: bytes) -> dict:
+def check_order_bom(evidence: dict, payload: bytes, *, pcb_data=None) -> dict:
     """Return pass/fail for a comparable order file, unknown for unusable inputs."""
     try:
         expected = expected_assembly(evidence)
@@ -144,11 +146,23 @@ def check_order_bom(evidence: dict, payload: bytes) -> dict:
         return {"status": "unknown", "checks": [_check("FILE", "unknown", str(exc), {"source": "orderBom"})]}
 
     checks = []
+    pcb = pcb_data or {}
+    omitted = set(evidence["omittedRefs"])
     for ref in sorted(expected.keys() | actual.keys()):
         if ref not in actual:
             checks.append(_check("MISSING", "fail", f"待上传 BOM 缺少 {ref}。",
                                  {"source": "expected-only", "expected": expected[ref]}, ref))
         elif ref not in expected:
+            part = pcb.get("components", {}).get(ref)
+            if (ref not in omitted and ref not in pcb.get("duplicateDesignators", ())
+                    and is_process_mark(ref, part) and part.get("footprintName") == actual[ref]["Footprint"]
+                    and actual[ref]["Footprint"] and not any(actual[ref][k] for k in
+                                                           ("Value", "Manufacturer Part", "Supplier Part"))):
+                mark = _check("MARK", "pass", f"第 {lines[ref]} 行 {ref} 与 PCB 零焊盘工艺标记一致，"
+                              "未计入采购件。请确认工厂接受该行。",
+                              {"line": lines[ref], "actual": actual[ref], "padCount": 0}, ref)
+                checks.append(dict(mark, severity="info"))
+                continue
             checks.append(_check("EXTRA", "fail", f"待上传 BOM 第 {lines[ref]} 行多出 {ref}。",
                                  {"source": "orderBom", "line": lines[ref], "actual": actual[ref]}, ref))
         elif actual[ref] != expected[ref]:
@@ -156,8 +170,8 @@ def check_order_bom(evidence: dict, payload: bytes) -> dict:
                      for key, value in expected[ref].items() if actual[ref][key] != value}
             checks.append(_check("DRIFT", "fail", f"待上传 BOM 第 {lines[ref]} 行 {ref} 的{'、'.join(drift)} 不符。",
                                  {"source": "orderBom", "line": lines[ref], "differences": drift}, ref))
-    if checks:
+    if any(c["status"] == "fail" for c in checks):
         return {"status": "fail", "checks": checks}
-    return {"status": "pass", "checks": [_check("MATCH", "pass",
-            f"{len(actual)} 个位号、数量以及 {', '.join(COMPARED_FIELDS)} 与目标一致。",
-            {"comparedRefs": len(actual), "comparedFields": list(COMPARED_FIELDS)})]}
+    checks.append(_check("MATCH", "pass", f"{len(expected)} 个位号、数量以及 {', '.join(COMPARED_FIELDS)} 与目标一致。",
+                         {"comparedRefs": len(expected), "comparedFields": list(COMPARED_FIELDS)}))
+    return {"status": "pass", "checks": checks}

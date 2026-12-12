@@ -100,6 +100,20 @@ class EasyEDAFirmwareTests(unittest.TestCase):
         self.assertFalse(report["repairPlan"]["applicable"])
         self.assertEqual(findings(report)["FW-EEDA-PULLUP-primary-sda"]["evidence"]["equivalentOhms"], 4700)
 
+    def test_external_module_is_not_the_header_manufacturer_part(self):
+        self.components["S1"]["props"].update({"Manufacturer Part": "HDR-4", "FootprintName": "HDR-TH_4P"})
+        self.manifest["devices"][0]["part"] = "Temperature sensor (External)"
+        self.identities["S1"] = ("HDR-4", "C42")
+        self.check()
+        for key in ("basisBom", "effectiveBom"):
+            self.evidence[key] = self.evidence[key].replace(",,HDR-4,", ",HDR-TH_4P,HDR-4,")
+        item = findings(check_easyeda_firmware(self.evidence, self.manifest))["FW-EEDA-FIT-S1"]
+        self.assertEqual(item["status"], "unknown")
+        self.assertTrue(item["evidence"]["externalModule"])
+        # A true socket substitution is still caught even on a module header.
+        self.evidence["effectiveBom"] = self.evidence["effectiveBom"].replace("HDR-4", "OTHER")
+        self.assertEqual(findings(check_easyeda_firmware(self.evidence, self.manifest))["FW-EEDA-FIT-S1"]["status"], "fail")
+
     def test_ground_and_rail_address_straps(self):
         self.components["S1"]["pinInfoMap"]["3"]["net"] = "3V3_IO"
         check = findings(self.check())["FW-EEDA-ADDR-S1"]
@@ -262,6 +276,38 @@ class EasyEDAFirmwareTests(unittest.TestCase):
 
 
 class BadgeFirmwareReplayTests(unittest.TestCase):
+    def test_swapped_bom_and_manifest_part_are_not_fitted_matches(self):
+        evidence = load("badge-snapshot.json")
+        manifest = load("manifest-healthy.json")
+        wrong = evidence["effectiveBom"].replace("LSM6DS3TR-C,C967633", "HT16K33A-28SOP,C5444737")
+        report = check_easyeda_firmware(dict(evidence, effectiveBom=wrong), manifest)
+        item = findings(report)["FW-EEDA-FIT-U5"]
+        self.assertEqual(item["status"], "fail")
+        self.assertIn("Manufacturer Part", item["evidence"]["conflicts"])
+        manifest["devices"][-1]["part"] = "HT16K33A-28SOP"
+        report = check_easyeda_firmware(evidence, manifest)
+        self.assertEqual(findings(report)["FW-EEDA-FIT-U5"]["status"], "fail")
+        manifest = load("manifest-healthy.json")
+        manifest["mcu"]["part"] = "different-mcu"
+        self.assertEqual(findings(check_easyeda_firmware(evidence, manifest))["FW-EEDA-FIT-U1"]["status"], "fail")
+
+    def test_empty_or_ambiguous_spi_manifest_cannot_pass(self):
+        evidence = load("badge-snapshot.json")
+        manifest = load("manifest-healthy.json")
+        for change in ({"buses": {}}, {"devices": []}):
+            self.assertEqual(check_easyeda_firmware(evidence, dict(manifest, **change))["status"], "unknown")
+        components = evidence["netlist"]["components"]
+        other = copy.deepcopy(next(row for row in components.values() if row["props"]["Designator"] == "U5"))
+        other["props"]["Designator"] = "U9"
+        components["duplicate-sensor"] = other
+        for key in ("basisBom", "effectiveBom"):
+            evidence[key] = evidence[key].replace("U5,1,", '"U5,U9",2,')
+        manifest["buses"]["alias"] = manifest["buses"]["spi2"]
+        manifest["devices"].append(dict(manifest["devices"][-1], designator="U9", bus="alias"))
+        report = check_easyeda_firmware(evidence, manifest)
+        self.assertEqual(report["status"], "unknown")
+        self.assertEqual(findings(report)["FW-EEDA-CS-SHARED-U5"]["evidence"]["devices"], ["U5", "U9"])
+
     def test_reference_and_regressions(self):
         evidence = load("badge-snapshot.json")
         for name, status, score in (("healthy", "pass", 100), ("wrong-addr", "fail", 75), ("wrong-bus", "fail", 10)):

@@ -28,7 +28,7 @@ from .rules import REPORT_SCHEMA, audit
 
 PROTOCOL_VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18")
 DEFAULT_PROTOCOL = PROTOCOL_VERSIONS[0]
-SERVER_INFO = {"name": "pcb-doctor", "version": "0.6.1"}
+SERVER_INFO = {"name": "pcb-doctor", "version": "0.6.2"}
 MAX_MESSAGE_BYTES = 32 * 1024 * 1024
 
 PARSE_ERROR = -32700
@@ -166,8 +166,7 @@ TOOL_DEFINITIONS = [
     ),
     _tool(
         "pcb_doctor_pre_order",
-        "一键投板总检：合并原理图/变体多规则审查、可选 .epcb2 同步、可选贴片坐标 CPL 与可选 Gerber ZIP 归档完整度，"
-        "返回统一 pcb-doctor/report/v2 报告（含 stages 分项）。",
+        "合并设计、发单 BOM、PCB、贴片位置和 Gerber 核验。自动放行须检查 orderVerified 或启用 require_full。",
         {
             "evidence_path": _string_prop("pcb-doctor/easyeda-assembly/v1 证据 JSON 路径。"),
             "bom_path": _string_prop("实际准备发单的嘉立创 BOM 文件路径。"),
@@ -178,6 +177,7 @@ TOOL_DEFINITIONS = [
             "project_path": _string_prop("可选 .eprj3 工程路径。"),
             "cpl_path": _string_prop("可选贴片坐标 CPL 文件路径。"),
             "gerber_path": _string_prop("可选 Gerber ZIP 归档路径。"),
+            "require_full": {"type": "boolean", "description": "要求完整发单核验。缺项时不返回 pass。"},
             "connector": _string_prop("USB-C 受电接口位号。省略时按符号自动识别。"),
             "ground": _string_prop("地网络名称。", default="GND"),
             "pcb_name": _string_prop("可选 PCB 文档名称。"),
@@ -301,7 +301,7 @@ def _normalize_arguments(schema, arguments):
         raise _InvalidParams("缺少必填参数：" + "、".join(missing))
     normalized = {}
     for key, prop in properties.items():
-        if key not in arguments or arguments[key] is None:
+        if key not in arguments or (arguments[key] is None and prop.get("type") != "boolean"):
             if "default" in prop:
                 normalized[key] = prop["default"]
             continue
@@ -309,6 +309,8 @@ def _normalize_arguments(schema, arguments):
         if prop.get("type") == "array" and (not isinstance(value, list) or
                 any(not isinstance(v, str) or not v.strip() for v in value)):
             raise _InvalidParams(f"参数 {key} 必须为非空路径字符串组成的数组")
+        if prop.get("type") == "boolean" and not isinstance(value, bool):
+            raise _InvalidParams(f"参数 {key} 必须是布尔值")
         if prop.get("type") == "string" and not isinstance(value, str):
             raise _InvalidParams(f"参数 {key} 必须是字符串")
         if isinstance(value, str):
@@ -436,6 +438,8 @@ def _tool_pre_order(arguments):
     cpl = Path(arguments["cpl_path"]).expanduser() if arguments.get("cpl_path") else None
     gerber = Path(arguments["gerber_path"]).expanduser() if arguments.get("gerber_path") else None
     extra = {}
+    if "require_full" in arguments:
+        extra["require_full"] = arguments["require_full"]
     for argument in ("bom_path", "reference_cpl"):
         if arguments.get(argument):
             extra[argument] = Path(arguments[argument]).expanduser()

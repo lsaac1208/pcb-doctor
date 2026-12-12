@@ -216,7 +216,8 @@ class AuditTests(unittest.TestCase):
         action, = report["repairPlan"]["actions"]
         self.assertEqual(action["designator"], "C3")
         drift, = findings(report, "R-BOM-SYNC", "fail")
-        self.assertEqual(set(drift["evidence"]["discrepancies"]["effectiveBom"]), {"Footprint", "Supplier Part"})
+        self.assertEqual(set(drift["evidence"]["discrepancies"]["effectiveBom"]),
+                         {"Footprint", "Supplier Part", "Manufacturer Part"})
 
     def test_power_capacitor_not_drawn(self):
         data = load(POWER / "healthy.json")
@@ -473,7 +474,7 @@ class DiffAndCliTests(unittest.TestCase):
         self.assertEqual(run_cli("audit", POWER / "faulty.json", code=1)["healthScore"], 55)
         self.assertEqual(run_cli("audit", POWER / "healthy.json")["healthScore"], 100)
         self.assertEqual(run_cli("audit", USB / "basis.json", "--connector", "J9", code=2)["status"], "unknown")
-        self.assertEqual(run_cli("plan", USB / "r2-dnp.json"), bad_usb["repairPlan"])
+        self.assertEqual(run_cli("plan", USB / "r2-dnp.json", "--connector", "J1"), bad_usb["repairPlan"])
         diff = run_cli("diff", USB / "r2-dnp.json", USB / "basis.json", "--connector", "J1")
         self.assertTrue(diff["verifiedClean"])
         self.assertIn("R2", bom_items(load(USB / "basis.json")["effectiveBom"]))

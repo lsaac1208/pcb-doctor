@@ -2,6 +2,7 @@
 
 from decimal import Decimal
 import hashlib
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -14,7 +15,8 @@ from pcb_doctor.firmware_hardware import _PARTS, read_sense_hardware, read_sense
 
 ROOT_UUID = "81b393ae-8f17-4e49-9787-e59079300a1e"
 SHEET_UUID = "cd66e9aa-8aa3-4679-95d5-76caf43f3db7"
-_REAL = Path("/tmp/pcbdoc-sense-hw/Seeed-Studio-XIAO-nRF52840_V1.1_SCH & PCB_251222_01")
+_REAL = Path(os.environ.get("PCB_DOCTOR_SENSE_DIR",
+                            "/tmp/pcbdoc-sense-hw/Seeed-Studio-XIAO-nRF52840_V1.1_SCH & PCB_251222_01"))
 _REAL_PCB = _REAL / "Seeed Studio XIAO nRF52840 v1.1.kicad_pcb"
 _REAL_ROOT = _REAL / "Seeed Studio XIAO nRF52840 v1.1.kicad_sch"
 _REAL_SHEET = _REAL / "02 XIAO Header & nRF52840.kicad_sch"

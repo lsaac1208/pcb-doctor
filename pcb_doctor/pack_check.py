@@ -159,7 +159,7 @@ def check_production_pack(evidence: dict, cpl_path: Path, *, pcb_data: dict | No
     return check_parsed_pack(evidence, parsed, path, cpl_error=cpl_error, pcb_data=pcb_data)
 
 
-def check_parsed_pack(evidence, parsed, path, *, cpl_error="", pcb_data=None):
+def check_parsed_pack(evidence, parsed, path, *, cpl_error="", pcb_data=None, population_only=False):
     """Check one captured set of CPL bytes against an assembly variant."""
     source = evidence if isinstance(evidence, dict) else {}
     report = _blank_report(source)
@@ -170,8 +170,12 @@ def check_parsed_pack(evidence, parsed, path, *, cpl_error="", pcb_data=None):
     checks.append(_bom_integrity(assembly))
     checks.extend(_dnp_checks(parsed, assembly))
     checks.extend(_sync_checks(parsed, assembly, source, pcb_data=pcb_data))
-    if pcb_data is not None:
+    if pcb_data is not None and not population_only:
         checks.extend(_placement_checks(parsed, pcb_data))
+        if (isinstance(pcb_data, dict) and pcb_data.get("pcbFile") and not pcb_data.get("duplicateDesignators")
+                and parsed and not parsed["malformed"] and not parsed["duplicates"]):
+            from .placement_compare import pcb_center_checks
+            checks.extend(pcb_center_checks(parsed, pcb_data))
     _finalize(report, checks)
     return report
 
@@ -540,7 +544,7 @@ def _locate(row: dict) -> str:
 
 def _dnp_checks(parsed: dict | None, assembly: dict) -> list[dict]:
     rule = "R-CPL-DNP"
-    if parsed is None or not assembly["ok"]:
+    if parsed is None or not assembly["consistent"]:
         return [_make_check(
             rule, "CPL-DNP", "不装配位号残留", "unknown",
             "坐标或装配 BOM 无法核验，不能确认 DNP 位号已从贴片坐标移除。",
@@ -605,7 +609,7 @@ def _netlist_convert(evidence: dict) -> tuple[dict | None, str]:
 
 def _sync_checks(parsed: dict | None, assembly: dict, evidence: dict, *, pcb_data=None) -> list[dict]:
     rule = "R-CPL-SYNC"
-    if parsed is None or not assembly["ok"]:
+    if parsed is None or not assembly["consistent"]:
         return [_make_check(
             rule, "CPL-SYNC", "贴片坐标与有效 BOM", "unknown",
             "坐标或有效 BOM 无法核验，拒绝按齐套放行。",
@@ -671,7 +675,7 @@ def _sync_checks(parsed: dict | None, assembly: dict, evidence: dict, *, pcb_dat
                 f"原理图要求装配的 {ref} 未出现在目标有效 BOM 中，且没有装配变体 DNP 声明。",
                 target={"designator": ref},
                 evidence={"designator": ref},
-                hint=f"核对变体设置并重新导出有效 BOM 与贴片坐标。",
+                hint="核对变体设置并重新导出有效 BOM 与贴片坐标。",
             ))
     known = set(assembly["effective"])
     pcb_components = pcb_data.get("components") if isinstance(pcb_data, dict) else None
@@ -848,7 +852,7 @@ def _finalize(report: dict, checks: list[dict]) -> None:
     critical = sum(item["status"] == "fail" and item["severity"] == "critical" for item in checks)
     warnings = sum(item["status"] == "fail" and item["severity"] == "warning" for item in checks)
     report.update(
-        status="unknown" if unknown else "fail" if failed else "pass",
+        status="fail" if failed else "unknown" if unknown else "pass",
         healthScore=max(0, 100 - 25 * critical - 10 * warnings - 15 * unknown),
         summary={
             "totalChecks": len(checks),

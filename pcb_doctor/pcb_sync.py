@@ -1,7 +1,8 @@
 """Offline electrical sync checks for EasyEDA Pro folder projects."""
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 import json
+import math
 from pathlib import Path
 import re
 from typing import Optional
@@ -11,7 +12,8 @@ from .repair import build_plan
 from .rules import REPORT_SCHEMA
 
 
-PCB_RECORD_TYPES = {"LAYER", "COMPONENT", "ATTR", "PAD", "PAD_NET", "NET"}
+_OUTLINE_TYPES = {"POLY", "LINE", "ARC", "RECT", "CIRCLE"}
+PCB_RECORD_TYPES = {"LAYER", "COMPONENT", "ATTR", "PAD", "PAD_NET", "NET", "VIA"} | _OUTLINE_TYPES
 
 
 def _meta_wins(incoming_ticket, incoming_client, current_ticket, current_client, *, strict_tie=False):
@@ -27,6 +29,7 @@ def _meta_wins(incoming_ticket, incoming_client, current_ticket, current_client,
 def _pcb_records(path):
     records = {}
     footprint_pads = defaultdict(set)
+    footprint_titles = {}
     device_meta = {}
     device_deleted = {}
     footprint_uuid = None
@@ -37,7 +40,8 @@ def _pcb_records(path):
     line_number = 0
     try:
         with path.open(encoding="utf-8-sig") as stream:
-            for line_number, raw in enumerate(stream, 1):
+            for raw in stream:
+                line_number += 1
                 line = raw.strip()
                 if not line:
                     continue
@@ -47,7 +51,7 @@ def _pcb_records(path):
                 if not isinstance(kind, str) or not kind:
                     raise ValueError("记录类型无效")
                 if (kind not in ("DOCHEAD", "DELETE_DOC") and not (in_pcb and kind in PCB_RECORD_TYPES)
-                        and not (footprint_uuid and kind == "PAD")
+                        and not (footprint_uuid and kind in ("PAD", "META"))
                         and not (device_uuid and kind == "META")):
                     continue
                 inner = inner.removesuffix("|").strip()
@@ -78,6 +82,9 @@ def _pcb_records(path):
                                 device_meta[key] = (ticket, doc_client, "deleted", None)
                     continue
                 raw_id = head.get("id")
+                if footprint_uuid and kind == "META":
+                    footprint_titles[footprint_uuid] = _text(data.get("title")) if isinstance(data, dict) else ""
+                    continue
                 if raw_id is None and device_uuid and kind == "META":
                     record_id = "META"
                 elif not isinstance(raw_id, str) or not raw_id:
@@ -142,7 +149,7 @@ def _pcb_records(path):
         if prev is None or _meta_wins(ticket, client, prev[0], prev[1]):
             device_fp_meta[uuid] = (ticket, client)
             device_footprints[uuid] = raw_fp
-    return records, footprint_pads, device_footprints
+    return records, footprint_pads, device_footprints, footprint_titles
 
 
 def _text(value):
@@ -163,10 +170,14 @@ def _composite_id(kind, record_id, size):
 def parse_epcb2(epcb2_path: Path) -> dict:
     """Replay live PCB records and index placed components by designator."""
     path = Path(epcb2_path)
-    records, footprint_pads, device_footprints = _pcb_records(path)
+    records, footprint_pads, device_footprints, footprint_titles = _pcb_records(path)
     layers, placements = {}, {}
+    inner_layers = []
+    known_stack = False
+    ambiguous_stack = False
     attributes = defaultdict(dict)
     pad_nets = defaultdict(lambda: defaultdict(set))
+    pad_instances = defaultdict(Counter)
     pad_elements = defaultdict(set)
     nets = set()
     pad_count = 0
@@ -177,6 +188,13 @@ def parse_epcb2(epcb2_path: Path) -> dict:
                 if type(layer_id) is not int:
                     raise ValueError("layerId 必须为整数")
                 layers[layer_id] = {"type": _text(data.get("layerType")), "name": _text(data.get("layerName"))}
+                if data.get("layerType") in ("SIGNAL", "PLANE", "POWER"):
+                    # The layer catalogue also contains all disabled editor slots.
+                    known_stack = True
+                    if type(data.get("use")) is not bool:
+                        ambiguous_stack = True
+                    elif data["use"]:
+                        inner_layers.append(layer_id)
             elif kind == "COMPONENT":
                 placements[record_id] = data
             elif kind == "ATTR":
@@ -193,6 +211,7 @@ def parse_epcb2(epcb2_path: Path) -> dict:
                     raise ValueError("焊盘所属器件或编号无效")
                 net = _text(data["padNet"])
                 pad = pad_nets[component_id][str(number)]
+                pad_instances[component_id][str(number)] += 1
                 if net.strip():
                     pad.add(net)
                     nets.add(net)
@@ -216,7 +235,10 @@ def parse_epcb2(epcb2_path: Path) -> dict:
             continue
         try:
             layer_id = data.get("layerId")
-            layer = layers.get(layer_id, {})
+            layer = layers.get(layer_id, {}) if type(layer_id) is int else {}
+            for field in ("x", "y", "angle"):
+                if field in data and (type(data[field]) not in (float, int) or not math.isfinite(data[field])):
+                    raise ValueError(f"无效的放置坐标或角度 {field}")
             direct_footprint = attrs.get("Footprint", "")
             device_uuid = attrs.get("Device", "")
             if direct_footprint:
@@ -231,24 +253,38 @@ def parse_epcb2(epcb2_path: Path) -> dict:
                 "uniqueId": _text(data.get("attrs", {}).get("Unique ID")),
                 "deviceUuid": device_uuid,
                 "footprintUuid": footprint,
+                "footprintName": footprint_titles.get(footprint, ""),
                 "x": float(data.get("x", 0)),
                 "y": float(data.get("y", 0)),
-                "angle": float(data.get("angle", 0)),
+                "hasCenter": all(type(data.get(axis)) in (int, float) for axis in ("x", "y")),
+                "angle": float(data["angle"]) if "angle" in data else None,
                 "layerId": layer_id,
                 "layerName": layer.get("name", ""),
                 "layerType": layer.get("type", ""),
                 "pads": pads,
+                "padInstances": dict(pad_instances[component_id]),
                 "padCount": len(pad_elements[component_id] | footprint_pads[footprint]),
                 "padConflicts": [number for number, names in pads.items() if len(names) > 1],
             }
         except (ValueError, TypeError, AttributeError, OverflowError) as error:
             raise EvidenceError(f"{path.name} 的器件 {ref} 记录无效：{error}") from error
 
+    outline_layers = {key for key, layer in layers.items() if layer["type"] == "OUTLINE"}
+    outlines = []
+    vias = []
+    for (kind, _), data in records.items():
+        if kind in _OUTLINE_TYPES and type(data.get("layerId")) is int and data["layerId"] in outline_layers:
+            outlines.append(data.get("path") if kind == "POLY" else None)
+        elif kind == "VIA":
+            vias.append({k: data.get(k) for k in ("viaType", "centerX", "centerY", "holeDiameter")})
     return {
+        "outlinePaths": outlines,
+        "vias": vias,
         "pcbFile": str(path),
         "componentCount": len(placements),
         "padNetCount": pad_count,
         "layers": dict(sorted(layers.items())),
+        "innerCopperLayers": sorted(inner_layers) if known_stack and not ambiguous_stack else None,
         "nets": sorted(nets),
         "components": dict(sorted(components.items())),
         "duplicateDesignators": sorted(duplicates),
@@ -256,7 +292,7 @@ def parse_epcb2(epcb2_path: Path) -> dict:
 
 
 def is_process_mark(ref, component):
-    return (isinstance(component, dict) and component.get("padCount", 0) == 0
+    return (isinstance(component, dict) and component.get("padCount") == 0
             and not component.get("pads") and not component.get("uniqueId")
             and not (component.get("deviceUuid") and not component.get("footprintUuid"))
             and not re.fullmatch(r"TP\d+", ref, re.I))
@@ -405,8 +441,38 @@ def _pin_check(ref, number, net, pcb_nets):
                     hint="核对原理图和 PCB 的引脚连接，再执行原理图更新到 PCB。")
 
 
+def _identity_check(ref, props, placed):
+    # A shared footprint and unchanged pad nets do not identify the fitted
+    # device. Unique ID links the symbol instance, Device links its library part.
+    changed, missing = {}, []
+    for field, key in (("Device", "deviceUuid"), ("Unique ID", "uniqueId"), ("Footprint", "footprintUuid")):
+        schematic, board = props.get(field), placed.get(key)
+        if not all(isinstance(value, str) and value.strip() for value in (schematic, board)):
+            missing.append(field)
+        elif schematic != board:
+            changed[field] = {"schematic": schematic, "pcb": board}
+    if not changed and not missing:
+        return None
+    detail = [f"{'、'.join(changed)} 不一致"] if changed else []
+    if missing:
+        detail.append(f"{'、'.join(missing)} 证据不完整")
+    return _finding(f"IDENTITY-{ref}", f"{ref} 器件身份", "fail" if changed else "unknown",
+                    f"{ref} 的原理图与 PCB 核对发现" + "，".join(detail) + "。",
+                    target={"designator": ref}, evidence={"differences": changed, "missingFields": missing},
+                    hint="核对器件和图元的对应关系，重新同步 PCB 后导出。")
+
+
 def check_pcb_sync(evidence: dict, project_eprj3: Path, *, pcb_name: Optional[str] = None) -> dict:
     """Check schematic evidence against a local PCB without changing the project."""
+    try:
+        pcb = inspect_project_pcb(project_eprj3, pcb_name)
+    except (EvidenceError, OSError, ValueError) as error:
+        return check_inspected_pcb(evidence, None, inspect_error=str(error))
+    return check_inspected_pcb(evidence, pcb)
+
+
+def check_inspected_pcb(evidence: dict, pcb: Optional[dict], *, inspect_error=None) -> dict:
+    """Use the same PCB snapshot as the assembly, placement and archive checks."""
     evidence = evidence if isinstance(evidence, dict) else {}
     report = {"schema": REPORT_SCHEMA}
     for key in ("project", "schematic", "edaVersion", "bomSource"):
@@ -418,7 +484,8 @@ def check_pcb_sync(evidence: dict, project_eprj3: Path, *, pcb_name: Optional[st
     checks = []
 
     try:
-        pcb = inspect_project_pcb(project_eprj3, pcb_name)
+        if pcb is None:
+            raise EvidenceError(inspect_error or "未能读取 PCB。")
         pcb_summary.update({key: pcb[key] for key in ("pcbFile", "componentCount", "padNetCount")})
         placed = pcb["components"]
         if pcb["duplicateDesignators"]:
@@ -455,10 +522,20 @@ def check_pcb_sync(evidence: dict, project_eprj3: Path, *, pcb_name: Optional[st
                 checks.append(_finding(f"FOOTPRINT-{ref}", f"{ref} 封装漂移", "fail",
                                        detail, target=target,
                                        evidence={"schematicFootprint": footprint, "pcbFootprint": pcb_footprint}))
+            elif required:
+                identity = _identity_check(ref, props, on_pcb)
+                if identity:
+                    checks.append(identity)
             pcb_summary["checkedPins"] += sum(1 for net_name in pins.values() if net_name)
-            for number in sorted(pins.keys() | set(on_pcb["padConflicts"])):
+            # An omitted pin record must not hide a live PCB connection. Ignore
+            # mechanical/NC pads with no net and no schematic counterpart.
+            connected = {n for n, nets in on_pcb["pads"].items() if nets}
+            for number in sorted(pins.keys() | connected):
                 item = _pin_check(ref, number, pins.get(number, ""), on_pcb["pads"].get(number, []))
                 if item:
+                    if number not in pins:
+                        item["message"] = f"PCB 焊盘 {ref}.{number} 带有网络，但原理图缺少对应引脚记录。"
+                        item["evidence"]["missingSchematicPin"] = True
                     checks.append(item)
         for ref in sorted(placed.keys() & omitted):
             checks.append(_finding(f"DNP-{ref}", f"{ref} 保留 PCB 焊盘", "pass",
@@ -484,7 +561,7 @@ def check_pcb_sync(evidence: dict, project_eprj3: Path, *, pcb_name: Optional[st
     unknown = len(checks) - passed - failed
     critical = sum(item["status"] == "fail" and item["severity"] == "critical" for item in checks)
     warnings = failed - critical
-    status = "unknown" if unknown else "fail" if failed else "pass"
+    status = "fail" if failed else "unknown" if unknown else "pass"
     report.update(
         status=status, exitCode={"pass": 0, "fail": 1, "unknown": 2}[status],
         healthScore=max(0, 100 - 25 * critical - 10 * warnings - 15 * unknown),

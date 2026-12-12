@@ -179,6 +179,7 @@ def build_view(report_data: dict, diff_data: dict | None) -> dict:
         "bomSource": bom_source,
         "schema": schema,
         "status": status,
+        "badgeTone": status,
         "statusBadge": STATUS_BADGE[status],
         "statusWord": STATUS_WORD[status],
         "healthScore": score,
@@ -193,6 +194,15 @@ def build_view(report_data: dict, diff_data: dict | None) -> dict:
         "diff": normalize_diff(diff_data),
         "repair": normalize_repair(report.get("repairPlan"), project, schematic, variant),
     }
+    if "orderFiles" in report:
+        verified = report.get("orderVerified") is True and status == "pass"
+        view["orderVerified"] = verified
+        if status == "pass" and not verified:
+            view.update(statusBadge="PARTIAL", statusWord="局部通过，整单未核验",
+                        badgeTone="unknown", tone="tone-warn", band="仅统计已检查项目",
+                        verdict="发单核验尚不完整")
+        elif verified:
+            view["statusWord"] = "发单核验通过"
     return view
 
 
@@ -508,7 +518,7 @@ def render_header(model: dict) -> str:
         </div>
       </div>
       <div class="brand-side">
-        <span class="badge badge-{h(model['status'])}">{h(model['statusBadge'])}</span>
+        <span class="badge badge-{h(model['badgeTone'])}">{h(model['statusBadge'])}</span>
         <p class="status-word">{h(model['statusWord'])}</p>
       </div>
     </div>
@@ -530,7 +540,7 @@ def render_overview(model: dict) -> str:
     kpis = [
         ("critical", "严重阻断", summary["criticalFailures"], "需处理后方可放行"),
         ("warning", "告警", summary["warnings"], "同样拦截，需复核"),
-        ("pass", "通过", summary["passed"], "证据支持放行"),
+        ("pass", "通过", summary["passed"], "已通过的检查项"),
         ("unknown", "无法判定", summary["unknown"], f"可自动修复 {summary['fixableCount']}"),
     ]
     cards = []
@@ -563,7 +573,7 @@ def render_overview(model: dict) -> str:
     {''.join(cards)}
   </div>
 </section>
-<p class="scale-note">90 分及以上且无未通过项为通过区间，60 至 89 分为复核区间，低于 60 分为阻断区间。</p>
+<p class="scale-note">健康度仅统计已执行的检查。任何失败或证据不足项均需处理，分数不能替代核验结论。</p>
 """
 
 
@@ -578,7 +588,7 @@ def render_order_scope(report) -> str:
         value = source.get(name)
         return [row for row in value if isinstance(row, dict)] if isinstance(value, list) else []
 
-    roles = {"bom": "发单 BOM", "cpl": "发单坐标", "referenceCpl": "参考坐标"}
+    roles = {"bom": "发单 BOM", "cpl": "发单坐标", "gerber": "制板 Gerber", "referenceCpl": "参考坐标"}
     receipts = []
     for role, label in roles.items():
         item = files.get(role)
@@ -589,14 +599,25 @@ def render_order_scope(report) -> str:
             receipts.append(f"<li>{label} · 未提供</li>")
     body = ["<section class=\"panel\" id=\"order-files\"><h2>待发订单核对</h2>",
             "<details><summary>核验文件与 SHA-256</summary><ul>", *receipts, "</ul></details>"]
+    if report.get("orderVerified") is True:
+        body.append("<p>订单五项检查均通过。已对照 PCB、飞针表、外层铜焊盘中心、板框和镀通孔。未验证全部布线、铜形、非金属化孔、长槽方向或电路功能。</p>")
+    elif report.get("missingStages"):
+        labels = {"order-bom": "发单 BOM", "pack-check": "贴片坐标", "gerber": "Gerber", "pcb-sync": "PCB 工程"}
+        missing = "、".join(labels.get(key, key) for key in report["missingStages"] if isinstance(key, str))
+        body.append(f"<p>订单核验尚不完整，缺少 {h(missing)}。当前分数仅反映已执行的检查。</p>")
+    else:
+        body.append("<p>订单尚未核验通过，请处理失败项和证据不足项。</p>")
     if "bom" not in files:
         body.append("<p>本次只核验已提供的材料，发给工厂的 BOM 尚未对照。</p>")
     elif isinstance(files["bom"], dict) and files["bom"].get("comparedFields"):
         body.append("<p>发单 BOM 比对位号、数量、Value、Footprint、Manufacturer Part 与 Supplier Part。"
                     "厂商显示名和备注未参与比对。</p>")
     if "cpl" in files and "referenceCpl" not in files:
-        body.append("<p>贴片中心 X/Y 缺少独立参考坐标，位移尚未核验。</p>")
         scope = report.get("verificationScope")
+        if isinstance(scope, dict) and scope.get("pcbCenters") in ("pass", "fail"):
+            body.append("<p>贴片中心 X/Y 已与 PCB 工程对照，未提供独立参考坐标。</p>")
+        else:
+            body.append("<p>贴片中心 X/Y 缺少独立参考坐标，位移尚未核验。</p>")
         if isinstance(scope, dict) and scope.get("pcbOrientation") == "not-requested":
             body.append("<p>本次没有提供 PCB 工程或参考贴片表，旋转与顶底层也尚未对照。</p>")
     if trace:
@@ -1843,6 +1864,9 @@ PAGE_JS = """
     lines.push(line("EDA 版本", data.edaVersion || "—").trimEnd());
     lines.push(line("取证来源", data.bomSource || "—").trimEnd());
     lines.push(line("状态", data.statusBadge || "—").trimEnd());
+    if (typeof data.orderVerified === "boolean") {
+      lines.push(line("发单核验", data.orderVerified ? "通过" : "尚未通过完整核验").trimEnd());
+    }
     lines.push(line("健康度", data.healthText || "—").trimEnd());
     lines.push("");
     lines.push("## 指标");
