@@ -1,0 +1,7 @@
+include SKILL.md tools/package_firmware_review.py .github/workflows/ci.yml
+recursive-include tests *.py
+recursive-include examples *.json *.csv *.epcb2 *.epan2 *.eprj3 *.esch2 *.evar *.ecfg *.overlay *.md *.py *.png
+include examples/demo-board/gerber.zip
+recursive-include easyeda-extension *.md *.json *.py *.js *.png
+recursive-include docs *.md *.png
+global-exclude .DS_Store ._* *.py[cod]

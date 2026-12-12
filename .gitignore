@@ -4,3 +4,7 @@ __pycache__/
 .DS_Store
 .pytest_cache/
 logs/
+/build/
+/dist/
+*.egg-info/
+.ruff_cache/

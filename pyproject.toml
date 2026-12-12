@@ -1,14 +1,14 @@
 [build-system]
-requires = ["setuptools>=61.0"]
+requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "pcb-doctor"
-version = "0.6.1"
+version = "0.6.2"
 description = "嘉立创 EDA 首板上电与装配变体闭环验收工具"
 readme = "README.md"
 requires-python = ">=3.9"
-license = {text = "MIT"}
+license = "MIT"
 authors = [{name = "lsaac1208"}]
 keywords = ["eda", "pcb", "easyeda", "jlceda", "bom"]
 dependencies = []

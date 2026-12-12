@@ -1,57 +1,58 @@
 # PCB Doctor · 嘉立创 EDA 投板前确定性硬件验收与受控修复工作台
 
 [![CI](https://github.com/lsaac1208/pcb-doctor/actions/workflows/ci.yml/badge.svg)](https://github.com/lsaac1208/pcb-doctor/actions/workflows/ci.yml)
-[![Release v0.6.1](https://img.shields.io/badge/release-v0.6.1-16a34a)](https://github.com/lsaac1208/pcb-doctor/releases/tag/v0.6.1)
-[![Python 3.9+ Zero-Dep](https://img.shields.io/badge/python-3.9%2B%20stdlib--only-2563eb)](#快速上手与复现)
-[![Tests 251](https://img.shields.io/badge/tests-251%20(232%20core%20%2B%2019%20firmware)-0f766e)](#1-运行自动化测试套件)
+[![GitHub Release](https://img.shields.io/github/v/release/lsaac1208/pcb-doctor)](https://github.com/lsaac1208/pcb-doctor/releases/latest)
+[![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-2563eb)](#快速上手与复现)
 
-> **发单前最后一道确定性门禁**：手里这份待上传的 BOM 和贴片坐标究竟属于哪个装配变体？按它生产，设计中承诺的电路功能与固件外设映射还成立吗？
+**设计要求 USB-C 正反两面都能上电，发单 BOM 却漏了 R2。贴片坐标、PCB 和制板文件看起来都正常，能发现吗？**
 
-PCB Doctor 直接读取嘉立创 EDA 专业版的原生工程与变体导出（`.enet` 2.0.0、`.evar`、`.epcb2`、UTF-16LE 贴片坐标、Gerber ZIP），在**零外部大模型猜测、源工程 SHA-256 零改动**的前提下完成确定性拦截、隔离副本受控修复与离线单页 HTML 归档。同一内核同时暴露 **CLI**、**11 工具零依赖 MCP Server** 与 **嘉立创原生 `.eext` 扩展包**。
+PCB Doctor 将嘉立创 EDA 专业版工程与待上传文件逐项比对，指出冲突的位号、引脚、网络和文件行号。AI Agent 可以通过 MCP 请求核验和修复预览。判定由本地规则完成，授权写入只在隔离副本上进行。
 
-- **参赛赛道**：工具生态赛道（`#嘉立创EDA AI生态热身赛` / `#嘉立创EDA CLI API AI硬件开发工具生态热身赛`）
-- **运行环境**：嘉立创全部核心命令仅需 **Python 3.9+ 标准库（零第三方依赖）**，Linux / macOS / Windows 离线即跑；实机取证与写后重采已实测 macOS 嘉立创 EDA 专业版 `4.1.105`
+- **当前源码为 v0.6.2**。历史版本请使用对应标签的说明。详见 [核验范围与回归方法](docs/verification-0.6.2.md)。
+- **运行环境**为 Python 3.9+。核心 CLI 和 11 个 MCP 工具使用同一套 Python 规则，嘉立创原生检查只需标准库。桌面扩展用 JavaScript 做快速检查。实机取证需要嘉立创 EDA 专业版。
+- **参赛赛道**为工具生态赛道，`#嘉立创EDA AI生态热身赛` / `#嘉立创EDA CLI API AI硬件开发工具生态热身赛`。
 
----
+## 复现一次装配混包
 
-## 10 秒看懂核心能力：拦截一次「混用装配变体」的发单事故
-
-下例模拟真实投板中最隐蔽的翻车——生产目标是基础版（`Basis`，需装配双路 USB-C CC 下拉 `R1`/`R2`），但上传的发单 BOM 误拿了 `R2-DNP` 变体，而贴片坐标仍是基础版。无需安装嘉立创 EDA，在仓库根目录直接复现：
+目标为基础版 `Basis`，需要 USB-C 下拉电阻 `R1` 和 `R2`。下面故意选择缺少 R2 的 `R2-DNP` 发单 BOM，贴片坐标仍来自基础版。在源码根目录运行，无需启动嘉立创 EDA。
 
 ```sh
-python3 -B -m pcb_doctor pre-order examples/demo-board/basis.json \
+work=$(mktemp -d)
+python3 -B -m pcb_doctor pre-order examples/demo-board/basis.json --require-full \
   --project 'examples/demo-board/project/PCB Doctor USB-C Power Demo.eprj3' \
   --bom examples/demo-board/bom-r2-dnp.csv \
   --cpl examples/demo-board/cpl-basis-utf16.csv \
   --compare-variant examples/demo-board/r2-dnp.json \
   --intent examples/demo-board/reversible-usbc.intent.json \
   --gerber examples/demo-board/gerber.zip \
-  --html-out /tmp/pcb-doctor-order.html
+  --html-out "$work/pcb-doctor-order.html"
 ```
 
-- **结果**：退出码 `1`、`orderTrace.classification = mixed`、健康度 `25`；离线 HTML 仪表盘逐项展开「候选变体归属矩阵」与「设计意图逐条判定」，并暂停依赖单一目标的自动修复计划。
-- **反转验证**：将 `--bom` 换回 `examples/demo-board/bom-basis.csv`，同一命令立即返回 `target`、`pass / 100`、退出码 `0`。
+- **混包会被拦截**。命令退出 `1`，`orderTrace.classification=mixed`，`fail / 25`。报告列出 BOM 缺少 R2、候选变体冲突和发单意图冲突，并暂停依赖目标变体的修复建议。
+- **换回正确文件**。仅将 `--bom` 改为 `examples/demo-board/bom-basis.csv`，得到 `target`、`pass / 100`、`orderVerified=true`，退出 `0`。
 
 ![PCB Doctor 混合订单拦截离线 HTML 仪表盘实拍](docs/images/preorder-mixed-dashboard.png)
 
-> 完整设计边界、参考坐标 `--reference-cpl` 与候选对照规则详见 [产品研究与边界说明](docs/product-frontier-research.md)。
+> 截图来自早期版本。当前字段和检查数量以本地生成的报告为准。
 
----
+## 自动化流程如何判断结果
 
-## 与现有官方工具的清晰边界
+| 字段 | 含义 |
+| --- | --- |
+| `status` | 已执行的检查结论。确定冲突为 `fail`，退出 `1`。只有证据不足时为 `unknown`，退出 `2`。 |
+| `completeness` | 设计、PCB、实际发单 BOM、实际 CPL 和 Gerber 五个阶段均有输入时为 `full`。有输入也可能核验失败。 |
+| `orderVerified` | 五项齐全且全部检查通过，PCB 放置、层叠、板框、镀通孔、飞针表与外层铜焊盘中心的对照也通过时才为 `true`。 |
+| `verificationScope` 与 `missingStages` | 分别列出检查范围和未提供的阶段。`orderFiles` 保存所读发单文件的 SHA-256。 |
 
-| 工具 | 定位 | PCB Doctor 的独有工程闭环 |
-| --- | --- | --- |
-| 官方 `easyeda-schematic-review-skill` | 只读原理图静态审查 | 交叉核验 **原理图 `.enet` × 装配变体 `.evar` × 发单 BOM/CPL × `.epcb2` PCB × Gerber** 五端一致性；证据缺失或混包一律返回 `unknown`（退出码 `2`），拒绝放行 |
-| 官方 `eext-bom-compare` | 纯 BOM 表格位号对比 | 结合电气拓扑直指失效引脚/网络（如 `J1.B5 → R2`、`U2` I²C 地址绑带），支持 **前置条件校验 → 隔离副本 `.evar`/CPL 授权写回 → 源目录 SHA-256 零变动核验 → 前后差分** |
+**用于发单核验时启用 `--require-full`，或在 MCP 传入 `"require_full": true`**。只有 `orderVerified=true` 才能得到 `pass`。默认模式可单独检查部分文件，缺少发单 BOM 时即使局部检查得到 100 分也不能确认订单。独立的已批准参考 CPL 可通过 `--reference-cpl` 添加。候选对照只说明装配内容是否匹配，无法证明文件来自哪次历史导出。
 
----
+Gerber 绑定支持带 `FlyingProbeTesting.json` 的嘉立创原生导出，使用未旋转、未镜像、未缩放的毫米外层铜文件。核对器件位置、引脚网络、内铜序号、外层 D03 焊盘中心、受支持的板框与开槽、镀通孔中心、孔径和槽长。缺少对应证据时无法确认整单。该检查未验证全部铜形、走线、非金属化孔、长槽方向、阻抗或上电功能，仍需执行 EDA DRC 和实物验证。
 
-## 嘉立创原生跨层闭环：`firmware-easyeda`（官方 4 层 295 器件板实测）
+## 官方四层板的固件清单核验
 
-很多首板无法通信不是画错了线，而是**固件驱动配置与硬件真实接线错位**（例如 I²C 7 位地址绑带写错，或固件配成 I²C 但硬件按 SPI 接线）。
+`firmware-easyeda` 读取固件外设清单和嘉立创 `.enet` 2.0.0 快照，可加 `--project` 对照 PCB 焊盘。它核对器件身份、装配、I²C / SPI 接线、上拉与声明的绑带。空清单、证据不足的外接模块、无法区分的共享片选都会提示复核。
 
-`firmware-easyeda` 是**纯 Python 标准库零依赖**的通用跨层核验器，适用于任意嘉立创 `.enet` 2.0.0 / `.eprj3` 工程，自动核验外设装配状态、MCU↔外设总线连通（可选叠加 `.epcb2` 焊盘交叉验证）、I²C 并联等效上拉阻值、硬件地址绑带解码与协议模式绑带。已在**嘉立创官方 4 层开源板**（`prompt-badge-4layer.eprj3`，STM32 + 2×HT16K33A + LSM6DS3TR-C，264 器件真实焊盘拓扑）上离线与 `.eprj3` 实测打通：
+官方 Prompt Badge 的 U1 为 **CH32V203C8T6**。原工程有 295 个 PCB 放置对象，其中 294 个为电气器件，U6 为工艺标记。以下命令使用仓库中的 **264 件离线重建快照**，含 8 个总线相关器件和 256 颗 LED。快照附有 `i2cLedMatrix` 证据，直接用原始导出而缺少这项证据时，两颗 HT16K33A 的地址仍为 `unknown`。
 
 ```sh
 # 1. 正常固件外设清单 -> pass / 100（退出码 0）
@@ -69,9 +70,7 @@ python3 -B -m pcb_doctor firmware-easyeda examples/badge-firmware/badge-snapshot
 
 ![嘉立创官方 4 层板原生固件×硬件跨层核验 HTML 报告](docs/images/badge-firmware-dashboard.png)
 
-> 数据提取边界与 Holtek HT16K33A 数据手册依据见 [examples/badge-firmware/README.md](examples/badge-firmware/README.md)。同时，v0.6.x 已针对真实嘉立创工程完成深度门禁校准：
-> - **官方 4 层板校准**：有效立创料号仅缺 `Datasheet` 降为 `info` 追溯提示；PCB 底层 0 焊盘二维码丝印 `U6` 识别为 `process-mark` 工艺标记，不误拦官方好板。
-> - **`v0.6.1` 真实工程兼容升级**：`.epcb2` 封装 UUID 支持从嵌入 `DEVICE META` 按嘉立创 V3 最终一致性（`ticket`/`client`/`DELETE_DOC`）回退解析；`R-PWR-DECOUP` 兼容真实 `.enet` 的 `Voltage Rated` 耐压键名；立创基础库 `Value=""` 电阻在料号严格一致且阻值唯一时可审计溯源 `LCSC Part Name`/`Description`（附 `阻值来源` / `立创器件名` 中文证据）；`CH340B` 内置上拉悬空 `RST#` 记为 `pass / info`（接地/`0 Ω` 下拉/DNP 仍严格拦截）。
+> [官方工程来源和矩阵地址依据](examples/badge-firmware/README.md) 解释了快照如何生成。LSM6DS3TR-C 的 SCL / SDA 是复用脚，只有四条 SPI 信号与同一对端匹配时才跳过相应 I²C 上拉检查。
 
 ---
 
@@ -85,47 +84,53 @@ cd pcb-doctor
 ### 1. 运行自动化测试套件
 
 ```sh
-# 纯 Python 3.9+ 标准库即可运行全部 232 项核心与嘉立创原生测试（19 项可选编译固件测试自动跳过）
+# 未安装可选工具或板文件时，相关测试会列为 skipped。
 python3 -B -m unittest discover -s tests -v
 
-# 如需同时运行 Labs 区的 Zephyr ELF/DTS 编译固件测试（共 251 项），先安装可选依赖：
+# 这一步安装 Zephyr DTS / ELF 解析器。完整测试还需要 Node、ARM GCC 及 Seeed 板文件。
 python3 -m pip install '.[firmware]'
-python3 -B -m unittest discover -s tests -v
 ```
+
+详见 [完整测试环境、构建与源码包复验](docs/verification-0.6.2.md)。`Ran` 包括跳过的用例，完整环境要求零跳过。
 
 ### 2. 嘉立创核心闭环实操（离线即跑）
 
 ```sh
-# 演示小板四件套全量 pre-order 总检（completeness=full，pass / 100）
-python3 -B -m pcb_doctor pre-order examples/demo-board/basis.json \
+work=$(mktemp -d)
+# 设计、PCB、发单 BOM、CPL 和 Gerber 均已提供，预期 pass / 100。
+python3 -B -m pcb_doctor pre-order examples/demo-board/basis.json --require-full \
   --project 'examples/demo-board/project/PCB Doctor USB-C Power Demo.eprj3' \
+  --bom examples/demo-board/bom-basis.csv \
   --cpl examples/demo-board/cpl-basis-utf16.csv \
   --gerber examples/demo-board/gerber.zip \
-  --html-out /tmp/demo-preorder.html
+  --html-out "$work/demo-preorder.html"
 
 # 隔离清洗贴片坐标 CPL（移除第 8 行 R2 DNP 泄漏，保留 UTF-16LE BOM+TAB，源 CPL 哈希不变）
 python3 -B -m pcb_doctor pack-fix examples/demo-board/r2-dnp.json examples/demo-board/cpl-basis-utf16.csv \
   --project 'examples/demo-board/project/PCB Doctor USB-C Power Demo.eprj3' \
-  --out /tmp/demo-cpl-clean.csv --approve
+  --out "$work/demo-cpl-clean.csv" --approve
 
-# 修复计划 -> dry-run 预览 -> 隔离副本 .evar 授权修复 -> 前后差分与离线闭环 HTML
-rm -rf /tmp/pcb-repaired
-python3 -B -m pcb_doctor plan examples/usb-c-cc/r2-dnp.json --connector J1 > /tmp/pcb-plan.json
-python3 -B -m pcb_doctor fix 'examples/usb-c-cc/project/PCB Doctor USB-C CC Assembly Fixture.eprj3' \
-  --plan /tmp/pcb-plan.json --out /tmp/pcb-repaired --schematic Schematic1 --dry-run
-python3 -B -m pcb_doctor fix 'examples/usb-c-cc/project/PCB Doctor USB-C CC Assembly Fixture.eprj3' \
-  --plan /tmp/pcb-plan.json --out /tmp/pcb-repaired --schematic Schematic1 --approve
-python3 -B -m pcb_doctor diff examples/usb-c-cc/r2-dnp.json examples/usb-c-cc/basis.json --connector J1 > /tmp/pcb-diff.json
-python3 -B -m pcb_doctor report examples/usb-c-cc/basis.json --diff /tmp/pcb-diff.json --connector J1 --out /tmp/pcb-report.html
+# 以下是独立的原理图样例。先预览，再授权生成副本。
+project='examples/usb-c-cc/project/PCB Doctor USB-C CC Assembly Fixture.eprj3'
+python3 -B -m pcb_doctor plan examples/usb-c-cc/r2-dnp.json --connector J1 > "$work/plan.json"
+python3 -B -m pcb_doctor fix "$project" --plan "$work/plan.json" --out "$work/repaired" --dry-run
+python3 -B -m pcb_doctor fix "$project" --plan "$work/plan.json" --out "$work/repaired" --approve
+
+# 对照仓库内两份既有快照。此处没有重采刚写出的副本。
+python3 -B -m pcb_doctor diff examples/usb-c-cc/r2-dnp.json examples/usb-c-cc/basis.json --connector J1 > "$work/diff.json"
+python3 -B -m pcb_doctor report examples/usb-c-cc/basis.json --diff "$work/diff.json" --connector J1 --out "$work/report.html"
 
 # 一键实演零依赖 11 工具 MCP Server（支持 NDJSON 与 Content-Length 双帧）
 python3 -B scripts/demo_mcp_client.py
 ```
 
-### 3. 嘉立创 EDA 专业版原生扩展包（`.eext` v0.6.1）与 AI Agent MCP
+`pack-fix` 先复核候选内容，只能独占新建文件。清掉坐标里的 R2 可以满足 DNP 装配要求，USB-C 双面受电要求依然不满足。先确认生产目标，再决定是否改订单。
 
-- **一键下载安装**：前往 [GitHub Release v0.6.1](https://github.com/lsaac1208/pcb-doctor/releases/tag/v0.6.1) 下载 `pcb-doctor-ext-0.6.1.eext`（或在本地运行 `python3 -B easyeda-extension/build_eext.py --out /tmp/pcb-doctor-ext-0.6.1.eext`），在嘉立创 EDA 专业版扩展管理器中导入本地扩展。兼容 `engines.eda >= 2.2.0`（含 `4.1.105+`），原理图与 PCB 顶部均提供「快速体检」「核对发单混包」「导出取证快照」菜单（详见 [easyeda-extension/README.md](easyeda-extension/README.md)）。
-- **AI Agent / MCP 接入**：根目录内置 [SKILL.md](SKILL.md) 与零依赖 MCP Server（`python3 -m pcb_doctor.mcp_server` 或 `pip install .` 后直接运行 `pcb-doctor-mcp`），暴露 **11 个确定性工具**（10 个纯只读 + 1 个独占新建 HTML 报告，绝不修改源工程）：
+### 3. 嘉立创扩展与 AI Agent
+
+在源码根目录运行 `python3 -B easyeda-extension/build_eext.py --out /tmp/pcb-doctor-ext-0.6.2.eext`，通过嘉立创 EDA 专业版扩展管理器导入。扩展支持快速体检、核对发单混包和导出快照，详情见 [扩展说明](easyeda-extension/README.md)。扩展没有比对 PCB 和 Gerber，始终返回 `orderVerified=false`。
+
+[SKILL.md](SKILL.md) 提供接入约定。MCP 共 11 个工具，其中 10 个只读，另外一个仅独占新建 HTML 报告。源码方式可使用以下配置，安装 wheel 后也可直接执行 `pcb-doctor-mcp`。
 
 ```json
 {
@@ -145,12 +150,12 @@ python3 -B scripts/demo_mcp_client.py
 
 | 子命令 | 作用 | 退出码约定 |
 | --- | --- | --- |
-| `pre-order` | 一键投板总检：原理图/变体 + 订单混包归属（`--bom`/`--compare-variant`/`--intent`）+ 参考 CPL + `.epcb2` 同步 + Gerber ZIP，标注 `completeness`（`full`/`partial`）并支持 `--html-out` | `0` pass / `1` fail / `2` unknown |
-| `firmware-easyeda` | **零依赖嘉立创原生跨层核验**：核验任意 `.enet` 2.0.0（+ 可选 `.eprj3`）与固件外设清单的 I²C/SPI 引脚、并联上拉、硬件地址绑带与协议模式 | `0` pass / `1` fail / `2` unknown |
+| `pre-order` | `--require-full` 要求设计、PCB、BOM、CPL 与 Gerber 全部通过。可用 `--compare-variant`、`--intent`、`--reference-cpl` 和 `--html-out` 添加变体、意图、位置基准与报告 | `0` pass / `1` fail / `2` unknown |
+| `firmware-easyeda` | **零依赖嘉立创原生跨层核验**：核验 `.enet` 2.0.0（+ 可选 `.eprj3`）与固件外设清单的 I²C/SPI 引脚、并联上拉、硬件地址绑带与协议模式 | `0` pass / `1` fail / `2` unknown |
 | `audit` | 多规则审查（USB-C CC、电源去耦与耐压、I²C 并联上拉、晶振负载、MCU 复位、LED 限流、BOM 一致性、变体差集） | `0` pass / `1` fail / `2` unknown |
 | `plan` / `fix` / `diff` | 生成前置条件修复计划 → 默认 `--dry-run` 预览 / `--approve` 隔离副本修补 `.evar`（可选 `--verify` 调 EDA 重采）→ 确定性前后差分 | `0` 成功 / `1` fail / `2` unknown 或 rejected |
-| `pcb-sync` | 离线解析 `.epcb2` 增量日志，核验器件缺失、封装 UUID 漂移与焊盘网络（识别 0 焊盘工艺标记） | `0` pass / `1` fail / `2` unknown |
-| `pack-check` / `pack-fix` | 贴片坐标 CPL（UTF-16LE TAB / UTF-8 CSV）× 有效 BOM × PCB 旋转/顶底层门禁，及隔离清洗 DNP 泄漏 | `0` pass / `1` fail / `2` unknown 或 rejected |
+| `pcb-sync` | 离线解析 `.epcb2` 增量日志，核验器件缺失、器件与封装 UUID、图元 ID 和焊盘网络（识别 0 焊盘工艺标记） | `0` pass / `1` fail / `2` unknown |
+| `pack-check` / `pack-fix` | 贴片坐标 CPL（UTF-16LE TAB / UTF-8 CSV）× 有效 BOM × PCB 中心、旋转与顶底层核验，及隔离清洗 DNP 泄漏 | `0` pass / `1` fail / `2` unknown 或 rejected |
 | `collect` | 通过嘉立创 EDA CLI 在临时副本无头导出 `.enet` 2.0.0、变体 BOM 与 `--cpl-out` 原始贴片坐标 | `0` 成功 / `2` 取证失败 |
 | `report` | 将证据、`report/v2` 或 `fix --verify` 闭环结果渲染为零外链 CSP 离线单页 HTML | `0` 成功 / `2` 不可读 |
 | `firmware-check` | Labs：深入 Zephyr 4.2 编译产物（ELF/BIN/DWARF/DTS）× Seeed XIAO Sense v1.1 核验 | `0` pass / `1` fail / `2` unknown |
@@ -161,16 +166,17 @@ python3 -B scripts/demo_mcp_client.py
 ## 现场实机取证与写后复验（嘉立创 EDA 专业版 `4.1.105`）
 
 ```sh
+work=$(mktemp -d)
 project='examples/usb-c-cc/project/PCB Doctor USB-C CC Assembly Fixture.eprj3'
-python3 -B -m pcb_doctor collect "$project" --schematic Schematic1 --variant basis > /tmp/live-basis.json
-python3 -B -m pcb_doctor collect "$project" --schematic Schematic1 --variant R2-DNP > /tmp/live-dnp.json
-
-rm -rf /tmp/live-repaired
-python3 -B -m pcb_doctor plan /tmp/live-dnp.json --connector J1 > /tmp/live-plan.json
-python3 -B -m pcb_doctor fix "$project" --plan /tmp/live-plan.json --out /tmp/live-repaired \
-  --schematic Schematic1 --approve --verify > /tmp/live-fix.json
-python3 -B -m pcb_doctor report /tmp/live-fix.json --out /tmp/live-closed-loop.html
+python3 -B -m pcb_doctor collect "$project" --schematic Schematic1 --variant basis > "$work/basis.json"
+python3 -B -m pcb_doctor collect "$project" --schematic Schematic1 --variant R2-DNP > "$work/dnp.json"
+python3 -B -m pcb_doctor plan "$work/dnp.json" --connector J1 > "$work/plan.json"
+python3 -B -m pcb_doctor fix "$project" --plan "$work/plan.json" --out "$work/repaired" \
+  --schematic Schematic1 --approve --verify > "$work/fix.json"
+python3 -B -m pcb_doctor report "$work/fix.json" --out "$work/closed-loop.html"
 ```
+
+本版 `collect` 会记录原理图摘要。修复前核对目标变体 ID、器件身份和覆盖记录。`--verify` 还会在写前比对 EDA 取证摘要，并在临时副本中重采。只有复验通过、网表不变且 BOM 仅增加计划内位号，才发布副本。旧计划缺少绑定字段时请重新生成。旧快照本身缺少原理图摘要时，报告会显示 `schematicBound=false`。离线写入成功仅说明副本修改符合计划。
 
 > 实机兼容性踩坑与原生 `.evar` 兼容采集路径详见 [嘉立创 EDA 4.1.105 导出研究](docs/easyeda-export-research.md)。
 
@@ -192,12 +198,13 @@ python3 -B -m pcb_doctor report /tmp/live-fix.json --out /tmp/live-closed-loop.h
 
 | 文档 | 内容 |
 | --- | --- |
+| [v0.6.2 核验说明](docs/verification-0.6.2.md) | 完整测试环境、发单检查范围与版本回归 |
 | [SKILL.md](SKILL.md) | AI Agent 接入与 11 工具 MCP 参数规范 |
-| [easyeda-extension/README.md](easyeda-extension/README.md) | 嘉立创原生 `.eext` v0.6.1 扩展包工程与构建说明 |
+| [easyeda-extension/README.md](easyeda-extension/README.md) | 嘉立创原生 `.eext` 扩展工程与构建说明 |
 | [examples/demo-board/README.md](examples/demo-board/README.md) | 可打样 2 层双变体演示小板（Gerber / BOM / UTF-16LE CPL） |
 | [examples/badge-firmware/README.md](examples/badge-firmware/README.md) | 嘉立创官方 4 层开源板原生固件×硬件跨层核验复现 |
 | [examples/xiao-sense/README.md](examples/xiao-sense/README.md) | Labs：Zephyr 4.2 ELF/BIN/DWARF × XIAO Sense 五判例复现 |
-| [docs/multi-board-benchmark.md](docs/multi-board-benchmark.md) | 多工程跨板卡实测基准（含 4 层 295 器件开源板 29 ms 解析） |
+| [docs/multi-board-benchmark.md](docs/multi-board-benchmark.md) | 历史多工程基准及当时的解析耗时 |
 | [docs/external-board-trial.md](docs/external-board-trial.md) | 官方 4 层开源板实机试跑记录与工程边界 |
 | [docs/community-trial-kit.md](docs/community-trial-kit.md) | 外部试用招募与大众评审预演包 |
 | [docs/demo-video-script.md](docs/demo-video-script.md) | 3 分钟一镜到底录屏演示脚本 |

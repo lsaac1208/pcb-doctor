@@ -22,7 +22,7 @@ description: >-
 - 变体把器件标成不装配，要先看修复计划与 `.evar` 补丁预览
 - 要核对 BOM/CPL 生产包，或留下一份离线 HTML 报告给人工复核
 
-嘉立创装配证据先执行 `audit`。针对 XIAO BLE Sense v1.1 的固件与装配任务，安装 `.[firmware]` 并直接调用 `pcb_doctor_firmware_check`。只有 `status` 为 `pass` 才放行。`fail` 是拦截。`unknown` 是证据不足，同样不得放行。
+先用 `audit` 检查装配快照。发单前用 `pre-order --require-full`，或调用 `pcb_doctor_pre_order` 并传入 `"require_full": true`。仅当 `orderVerified=true` 才能确认本工具覆盖的发单检查已全部通过。部分检查可单独通过，查看 `missingStages` 与 `verificationScope` 可知未核范围。XIAO BLE Sense v1.1 的固件任务需要 `.[firmware]` 和 `pcb_doctor_firmware_check`。
 
 ## CLI
 
@@ -36,21 +36,18 @@ python3 scripts/pcb_doctor.py fix <project.eprj3> --plan <plan.json> --out <empt
 python3 scripts/pcb_doctor.py fix <project.eprj3> --plan <plan.json> --out <empty-dir> --schematic Schematic1 --approve
 python3 scripts/pcb_doctor.py pcb-sync <evidence.json> <project.eprj3>
 python3 scripts/pcb_doctor.py pack-check <evidence.json> <cpl.csv> [--project <project.eprj3>]
+python3 scripts/pcb_doctor.py pre-order <evidence.json> --require-full --project <project.eprj3> --bom <order.csv> --cpl <cpl.csv> --gerber <gerber.zip>
 python3 scripts/pcb_doctor.py report <evidence-or-report.json> --out report.html
 python3 scripts/pcb_doctor.py mcp
 ```
 
-`--out` 必须是不存在或空的目录，并且不能放在源工程目录里面或外面套住源工程。`fix` 不加 `--approve` 就是预览，不会改文件。写回 `.evar` 必须由人显式加上 `--approve`。`--verify` 才会在写后重新取证；没加 `--verify` 的 fix 产物不能拿去渲染报告。
+`fix --out` 要求新目录或空目录，并与源工程目录互不包含。默认只预览。只有经用户授权后才加 `--approve`。本版计划绑定器件和变体 ID，旧计划缺少绑定字段时应重新取证、生成计划。`--verify` 会重新核对源证据，并在副本重采和审查通过后才发布。仅离线写入时 `edaRechecked=false`，不能宣称通过了重采。`pack-fix` 只发布复核通过的新文件，目标已存在时拒绝覆盖。
 
-退出码：
-
-| 码 | 含义 |
+| 退出码 | 含义 |
 | --- | --- |
-| `0` | 放行。`audit`/`check` 为 `pass`；前置条件已通过的 `fix --dry-run`；`plan`、`diff`、成功写出的 `report` 也是 `0` |
-| `1` | 拦截。规则检出 `fail`，或 `--verify` 之后问题仍在 |
-| `2` | 证据不足或前置条件不符，拒绝放行。含 `unknown`、`rejected`、预览未通过、以及无法渲染的报告 |
-
-`plan` 和 `diff` 的 `0` 只表示命令跑完，不表示板子健康。看 JSON 里的 `status`、`healthScore` 和 `verifiedClean`。
+| `0` | 审查命令所选范围内通过。预览、计划、差分或报告命令成功只表示操作成功。 |
+| `1` | 检出明确冲突，包括混包。 |
+| `2` | 证据不足、参数错误、写入条件不符或重采复验被拒绝。 |
 
 ## MCP Server
 
@@ -80,17 +77,17 @@ stdio 服务：`python3 -m pcb_doctor.mcp_server`。日志只写 stderr，不要
 | `pcb_doctor_fix_preview` | `project_path`、`plan_path`、`out_dir` | 前置条件与 `.evar` 补丁预览，不写盘 |
 | `pcb_doctor_report` | `input_path`、`out_html_path` | 离线单页 HTML（独占新建，拒绝覆盖） |
 | `pcb_doctor_pcb_sync` | `evidence_path`、`project_path` | 离线 `.epcb2` PCB 同步结论 |
-| `pcb_doctor_pack_check` | `evidence_path`、`cpl_path` | 贴片坐标生产包结论；有 `project_path` 时附带 PCB 旋转角与图层核验 |
-| `pcb_doctor_pre_order` | `evidence_path` | 一键投板总检（合并 `audit` + 可选 `pcb-sync` + `pack-check` + Gerber 归档完整度） |
+| `pcb_doctor_pack_check` | `evidence_path`、`cpl_path` | 提供 `project_path` 时对照 PCB 中心、旋转角与图层 |
+| `pcb_doctor_pre_order` | `evidence_path` | 完整核验须传 `require_full=true`、`project_path`、`bom_path`、`cpl_path`、`gerber_path`，核对 `orderVerified` |
 | `pcb_doctor_firmware_check` | `build_dir`、`pcb_path`、`schematic_path` | XIAO BLE Sense v1.1 的 Zephyr IMU 与板级装配核验。收到烧录镜像时附 `image_path`，收到发单 BOM 时附 `bom_path`。[输入与复现](examples/xiao-sense/README.md) |
-| `pcb_doctor_firmware_easyeda` | `evidence_path`、`manifest_path` | 纯标准库零依赖核验任意嘉立创原生 `.enet` 2.0.0 硬件拓扑与固件外设清单（I²C/SPI 引脚、上拉、硬件地址绑带与协议模式，可选 `.eprj3` 焊盘核验）。[官方 4 层板复现](examples/badge-firmware/README.md) |
+| `pcb_doctor_firmware_easyeda` | `evidence_path`、`manifest_path` | 纯标准库零依赖核验嘉立创原生 `.enet` 2.0.0 硬件拓扑与固件外设清单（I²C/SPI 引脚、上拉、硬件地址绑带与协议模式，可选 `.eprj3` 焊盘核验）。[官方 4 层板复现](examples/badge-firmware/README.md) |
 | `pcb_doctor_pack_fix_preview` | `evidence_path`、`cpl_path`、`out_path` | 贴片坐标 CPL 清洗预览（固定 `approve=false`，绝不写盘） |
 
-可选参数：`connector`、`ground`（默认 `GND`）、`schematic`、`diff_path`、`pcb_name`、`project_path`、`cpl_path`、`gerber_path`、`bom_path`、`reference_cpl`、`compare_variants`、`intent_path`、`image_path`。审查结论在 `structuredContent.status`。`isError: true` 只表示这次调用没跑成（读文件失败、参数非法以外的运行错误），不是板子 `fail`。
+可选参数：`connector`、`ground`（默认 `GND`）、`schematic`、`diff_path`、`pcb_name`、`project_path`、`cpl_path`、`gerber_path`、`bom_path`、`reference_cpl`、`compare_variants`、`require_full`、`intent_path`、`image_path`。审查结论在 `structuredContent.status`。`isError: true` 只表示这次调用没跑成（读文件失败、参数非法以外的运行错误），不是板子 `fail`。
 
 ## 边界
 
-- 不替代嘉立创 DRC，也不做 Gerber 物理间距/阻抗场求解（`R-GERBER-PACK` 仅核验必需制造层、Excellon 钻孔与 RS-274X 文件完整性及归档安全）。
+- Gerber 检查覆盖归档、制造层与钻孔文件格式。提供 PCB 时还对照内铜层叠、飞针表、外层铜 D03 焊盘中心、受支持的板框和镀通孔。不能替代 DRC，未核验全部布线、非金属化孔、长槽方向、间距、阻抗或电路功能。
 - 不自动改 PCB 走线、铺铜或封装坐标。CLI 写盘仅限用户显式 `--approve` 后的隔离 `.evar` 变体恢复或隔离 `pack-fix` 清洗副本，源工程与源 CPL 保持 SHA-256 零变动。
 - MCP 默认不修改任何工程或已有文件。`pcb_doctor_fix_preview` 与 `pcb_doctor_pack_fix_preview` 固定只读预览不写盘；`pcb_doctor_report` 仅独占新建 `.html` / `.htm` 报告文件。
-- 缺 BOM、变体对不上、前置条件不满足时结果是 `unknown` 或 `rejected`（退出码 `2`）。不要补默认值后放行。
+- 确认发单文件属于另一变体或多变体混包时拦截。证据缺失、候选无法区分时应补充材料，禁止用默认值补全后下结论。

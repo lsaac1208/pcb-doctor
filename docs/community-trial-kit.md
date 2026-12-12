@@ -1,5 +1,7 @@
 # PCB Doctor 外部试用招募与大众评审预演
 
+> 本文保留早期试跑的命令输出、版本号和计数。使用 v0.6.2 时，请按[当前核验说明](verification-0.6.2.md)重跑并记录本机结果。
+
 给 G5.1 用：邀请不看源码的硬件工程师，按 10 分钟任务卡跑完无 EDA 的任务 1 和任务 2，并把退出码留在 GitHub Issue 里。话题用 `#嘉立创EDA AI生态热身赛`。
 
 本文命令在 macOS、`Python 3.9.6`、仓库根目录实测。默认套件是零依赖核心测试：`python3 -B -W always -m unittest discover -s tests -v`。本机没有安装可选的 `.[firmware]`（`devicetree`、`pyelftools`），依赖它们的固件用例会跳过。这次末行是 `Ran 213 tests`、`OK (skipped=19)`；这 19 项都是可选固件测试。装上 `python3 -m pip install -e '.[firmware]'` 后再跑同一条 discover，才会执行它们。别人克隆时以他自己终端里的 `Ran N tests` 为准，不要背数字。历史基线 `45e5681` 曾是 `Ran 76 tests`、`OK`。

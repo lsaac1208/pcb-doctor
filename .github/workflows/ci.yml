@@ -39,12 +39,47 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
-      - name: Install optional firmware readers
+      - name: Prepare firmware readers and verified hardware fixture
         if: runner.os == 'Linux' && matrix.python-version == '3.12'
-        run: python -m pip install '.[firmware]'
+        shell: bash
+        run: |
+          python -m pip install build '.[firmware]'
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi
+          echo "ARM_GCC=$(command -v arm-none-eabi-gcc)" >> "$GITHUB_ENV"
+          cd "$RUNNER_TEMP"
+          curl --fail --location --retry 3 --max-time 120 --output sense.zip \
+            https://files.seeedstudio.com/wiki/XIAO-BLE/Seeed-Studio-XIAO-nRF52840V1.1-KiCad-Project-260105.zip
+          echo '6315dde8901c11f69d1ab03ea4072fbed2a2ce1232b5634d57097701883853d5  sense.zip' | sha256sum --check
+          unzip -q sense.zip -d sense
+          echo "PCB_DOCTOR_SENSE_DIR=$RUNNER_TEMP/sense/Seeed-Studio-XIAO-nRF52840_V1.1_SCH & PCB_251222_01" >> "$GITHUB_ENV"
 
       - name: Run unit tests
         run: python -B -m unittest discover -s tests -v
+
+      - name: Verify source distribution and installed wheel
+        if: runner.os == 'Linux' && matrix.python-version == '3.12'
+        shell: bash
+        run: |
+          EXPECTED_TESTS=$(python -c 'import unittest; print(unittest.defaultTestLoader.discover("tests").countTestCases())')
+          export EXPECTED_TESTS
+          python -m build --outdir "$RUNNER_TEMP/packages"
+          cd "$RUNNER_TEMP"
+          mkdir source
+          tar -xzf packages/*.tar.gz -C source
+          python -m venv wheel-test
+          wheel-test/bin/python -m pip install --no-index --no-deps packages/*.whl
+          wheel-test/bin/pcb-doctor --help
+          wheel-test/bin/pcb-doctor audit source/pcb_doctor-*/examples/demo-board/basis.json
+          cd source/pcb_doctor-*/
+          python -B - <<'PY'
+          import os, unittest
+          expected = int(os.environ["EXPECTED_TESTS"])
+          suite = unittest.defaultTestLoader.discover("tests")
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          if not result.wasSuccessful() or result.skipped or result.testsRun != expected or expected < 281:
+              raise SystemExit(f"Expected {expected} tests, got {result.testsRun}, skipped {len(result.skipped)}")
+          PY
 
       - name: Cross-platform CLI smoke
         shell: python
@@ -223,16 +258,18 @@ jobs:
               v05_path = Path(v05_dir)
               po_html = v05_path / "preorder.html"
               po_ok = expect(0, [
-                  "pre-order", str(demo / "basis.json"),
+                  "pre-order", str(demo / "basis.json"), "--require-full",
+                  "--bom", str(demo / "bom-basis.csv"),
                   "--project", str(demo_proj),
                   "--cpl", str(demo / "cpl-basis-utf16.csv"),
                   "--gerber", str(demo / "gerber.zip"),
                   "--html-out", str(po_html),
               ])
-              if (po_ok.get("status"), po_ok.get("healthScore")) != ("pass", 100) or not po_html.is_file():
+              if (po_ok.get("status"), po_ok.get("healthScore"), po_ok.get("orderVerified")) != ("pass", 100, True) or not po_html.is_file():
                   fail("demo-board pre-order basis failed: %r" % (po_ok.get("status"),))
               po_dnp = expect(1, [
-                  "pre-order", str(demo / "r2-dnp.json"),
+                  "pre-order", str(demo / "r2-dnp.json"), "--require-full",
+                  "--bom", str(demo / "bom-r2-dnp.csv"),
                   "--project", str(demo_proj),
                   "--cpl", str(demo / "cpl-basis-utf16.csv"),
                   "--gerber", str(demo / "gerber.zip"),
@@ -240,12 +277,20 @@ jobs:
               if (po_dnp.get("status"), po_dnp.get("healthScore")) != ("fail", 25):
                   fail("demo-board pre-order dnp failed: %r" % ((po_dnp.get("status"), po_dnp.get("healthScore")),))
               clean_cpl_out = v05_path / "clean-cpl.csv"
-              pf_ok = expect(0, [
+              pf_args = [
                   "pack-fix", str(demo / "r2-dnp.json"), str(demo / "cpl-basis-utf16.csv"),
                   "--project", str(demo_proj), "--out", str(clean_cpl_out), "--approve",
-              ])
-              if pf_ok.get("status") != "pass" or not clean_cpl_out.is_file():
+              ]
+              rc, pf_ok, _ = invoke(pf_args)
+              if rc != 0 or pf_ok.get("status") != "pass" or not clean_cpl_out.is_file():
                   fail("demo-board pack-fix failed: %r" % (pf_ok,))
+              original = clean_cpl_out.read_bytes()
+              rc, blocked, _ = invoke(pf_args)
+              if rc != 2 or blocked.get("status") == "pass" or clean_cpl_out.read_bytes() != original:
+                  fail("pack-fix must reject a pre-existing destination: %r" % (blocked,))
+              incomplete = expect(2, ["pre-order", str(demo / "basis.json"), "--require-full"])
+              if incomplete.get("status") != "unknown" or incomplete.get("orderVerified") is not False:
+                  fail("incomplete input passed the full gate")
               badge = ROOT / "examples" / "badge-firmware"
               fw_ok = expect(0, [
                   "firmware-easyeda", str(badge / "badge-snapshot.json"), str(badge / "manifest-healthy.json"),
@@ -297,4 +342,4 @@ jobs:
                   mcp_proc.kill()
 
           print("pcb-sync & pack-check & mcp smoke ok")
-          print("smoke ok: repeated runs share exit codes and stdout")
+          print("smoke ok: repeatable reads and exclusive CPL output")
