@@ -740,6 +740,59 @@ class PCBSyncTests(unittest.TestCase):
         with self.assertRaisesRegex(EvidenceError, "PAD_NET"):
             parse_epcb2(self.board)
 
+        # Extra component with Device+Footprint+3-part PAD_NET (no PADs) must NOT pass as a process mark.
+        from pcb_doctor.pack_check import check_parsed_pack, parse_cpl_bytes
+        self.evidence = load(FIXTURE / "synced.json")
+        self.board.write_text(
+            (FIXTURE / "project" / "pcb" / "PCB1.epcb2").read_text(encoding="utf-8")
+            + "\n"
+            + "\n".join((
+                record("COMPONENT", "u99", {"layerId": 1, "x": 100, "y": 50, "angle": 0}),
+                record("ATTR", "d99", {"parentId": "u99", "key": "Designator", "value": "U99"}),
+                record("ATTR", "dev99", {"parentId": "u99", "key": "Device", "value": "DEV99"}),
+                record("ATTR", "fp99", {"parentId": "u99", "key": "Footprint", "value": "FP99"}),
+                record("PAD_NET", '["PAD_NET","u99","1"]', {"padNet": "GND"}),
+            )),
+            encoding="utf-8",
+        )
+        u99_sync = self.check()
+        self.assertEqual((u99_sync["status"], u99_sync["exitCode"]), ("fail", 1))
+        self.assertIn("PCB-SYNC-EXTRA-U99", {c["id"] for c in u99_sync["checks"]})
+        cpl_csv = "Designator,Mid X,Mid Y,Rotation,Layer\nJ1,0mm,0mm,0,TopLayer\nR1,0mm,0mm,0,TopLayer\nR2,0mm,0mm,0,TopLayer\nU99,0mm,0mm,0,TopLayer\n"
+        pack_u99 = check_parsed_pack(
+            self.evidence, parse_cpl_bytes(cpl_csv.encode("utf-8")), Path("cpl.csv"),
+            pcb_data=parse_epcb2(self.board),
+        )
+        self.assertIn("CPL-SYNC-GHOST-U99", {c["id"] for c in pack_u99["checks"]})
+
+        # Required component with matching identity but zero pins and no PAD definitions must return unknown.
+        self.board.write_text("\n".join((
+            record("DOCHEAD", "PCB", {"docType": "PCB", "uuid": pcb_uuid}),
+            record("LAYER", "top", {"layerId": 1, "layerType": "TOP"}),
+            record("COMPONENT", "c", {"layerId": 1, "x": 100, "y": 50, "angle": 0, "attrs": {"Unique ID": "UID1"}}),
+            record("ATTR", "d", {"parentId": "c", "key": "Designator", "value": "J1"}),
+            record("ATTR", "dev", {"parentId": "c", "key": "Device", "value": "DEV1"}),
+            record("ATTR", "fp", {"parentId": "c", "key": "Footprint", "value": "FP1"}),
+        )), encoding="utf-8")
+        empty_pins_ev = {
+            "schema": SCHEMA,
+            "omittedRefs": [],
+            "netlist": {
+                "version": "2.0.0",
+                "components": {
+                    "c1": {
+                        "props": {
+                            "Designator": "J1", "Footprint": "FP1",
+                            "Device": "DEV1", "Unique ID": "UID1", "Convert to PCB": "yes",
+                        },
+                        "pinInfoMap": {},
+                    }
+                },
+            },
+        }
+        req_nopad = check_pcb_sync(empty_pins_ev, self.project)
+        self.assertEqual((req_nopad["status"], req_nopad["exitCode"]), ("unknown", 2))
+
 
 if __name__ == "__main__":
     unittest.main()

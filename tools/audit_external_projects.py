@@ -41,13 +41,25 @@ _MACOS_ROOT_SYMLINKS = {Path("/tmp"), Path("/var"), Path("/etc")} if sys.platfor
 
 
 def _has_user_symlink(path: Path) -> bool:
-    probe = Path(os.path.abspath(os.fspath(path)))
-    while True:
-        if probe not in _MACOS_ROOT_SYMLINKS and probe.is_symlink():
+    raw = Path(path)
+    parts = raw.parts[1:] if raw.is_absolute() else raw.parts
+    current = Path(raw.anchor) if raw.is_absolute() else Path(os.path.abspath(os.fspath(Path.cwd())))
+    if not raw.is_absolute():
+        probe = current
+        while probe.parent != probe:
+            if probe not in _MACOS_ROOT_SYMLINKS and probe.is_symlink():
+                return True
+            probe = probe.parent
+    for part in parts:
+        if part in ("", "."):
+            continue
+        if part == "..":
+            current = current.parent
+            continue
+        current = current / part
+        if current not in _MACOS_ROOT_SYMLINKS and current.is_symlink():
             return True
-        if probe.parent == probe:
-            return False
-        probe = probe.parent
+    return False
 
 
 def _is_within(child: Path, parent: Path) -> bool:

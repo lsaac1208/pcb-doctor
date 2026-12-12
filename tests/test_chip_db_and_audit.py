@@ -409,6 +409,14 @@ class Round2ChipAndRuleHardeningTests(unittest.TestCase):
             self.assertEqual(sym_parent_run.returncode, 1)
             self.assertFalse((real_dir / "sub" / "audit.json").exists())
 
+            dotdot_out = sym_parent / ".." / "escape.json"
+            dotdot_run = subprocess.run(
+                [sys.executable, "-B", str(_AUDIT_PATH), str(FIXTURE), "--json", str(dotdot_out)],
+                check=False, capture_output=True, text=True,
+            )
+            self.assertEqual(dotdot_run.returncode, 1)
+            self.assertFalse((root / "escape.json").exists())
+
     def test_parallel_protection_reset_dangling_dnp_and_spi_injective_pins(self):
         led_parallel = run_checks(
             passive("LED1", "LED_A", "GND", "RED"),

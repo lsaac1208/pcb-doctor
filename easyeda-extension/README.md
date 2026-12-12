@@ -38,7 +38,7 @@ python3 -m pcb_doctor pre-order examples/demo-board/basis.json \
 ## 本机接口和扩展配置
 
 - 仅绑定 `127.0.0.1` 或 `::1`。可用 `--host`、`--port` 修改。扩展只接受本机 HTTP 地址。程序调用可传 `quickAudit({evidence, bridgeUrl, bridgeToken})` 或 `orderCheck({evidence, orderBom, cplText, bridgeUrl, bridgeToken})`。也可设置 `globalThis.__pcbDoctorBridgeUrl` 和 `globalThis.__pcbDoctorBridgeToken`，或通过宿主扩展配置键 `pcbDoctorBridgeUrl` 和 `pcbDoctorBridgeToken` 提供。扩展不会主动把令牌写入配置。
-- `GET /v1/health` 公开返回版本及规则目录。POST 要求 `Content-Type: application/json` 和 `Authorization: Bearer <token>` 或 `X-PCB-Doctor-Token`。请求体上限 16 MiB，含 base64 开销，拒绝重复 JSON 键及非有限浮点。所有请求均校验回环 `Host` 头，仅允许无 `Origin`、同端口本机 HTTP（`127.0.0.1` / `localhost` / `[::1]`）、`app://`、`lceda://` 与显式 `--cors-origin` 来源，禁止 `null` 及跨端口来源。
+- `GET /v1/health` 公开返回版本及规则目录。POST 要求 `Content-Type: application/json` 和 `Authorization: Bearer <token>` 或 `X-PCB-Doctor-Token`。请求体上限 16 MiB，含 base64 开销，拒绝重复 JSON 键及非有限浮点。所有请求均校验回环 `Host` 头，仅允许无 `Origin`、同端口本机 HTTP（`127.0.0.1` / `localhost` / `[::1]`）、`app://`、`lceda://` 与显式 `--cors-origin` 来源，禁止 `null`；跨端口来源默认拒绝（需通过 `--cors-origin` 显式放行）。
 - `POST /v1/audit` 接收 `evidence` 快照对象，可选 `connector`、`ground`、`includeHtml`。结果为 `pcb-doctor/report/v2`。HTTP 200 表示成功执行，须查看 `status` 和 `exitCode` 判断结论。启用 `includeHtml` 后响应内含 `htmlReport`。
 - `POST /v1/pre-order` 另支持 `orderBom`、`cplText`、`referenceCpl`（文本或 `{"base64":"..."}` 原始字节）、`compareVariants`（快照对象列表）、`intent`（对象）和 `requireFull`（布尔值）。上传内容使用固定文件名临时暂存，请求结束即清理。服务不接受输出路径或修复命令。
 - 默认禁止读取本机工程。只有启动时指定 `--project-root <可信工程目录>`（且不得同时启用 `--allow-no-token`）才可在发单核对中提供该目录下的 `projectPath`（.eprj3）。PCB 与原理图目录不得含符号链接。

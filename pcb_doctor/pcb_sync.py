@@ -393,7 +393,8 @@ def parse_epcb2(epcb2_path: Path) -> dict:
 
 def is_process_mark(ref, component):
     return (isinstance(component, dict) and component.get("padCount") == 0
-            and not component.get("pads") and not component.get("uniqueId")
+            and not component.get("pads") and not component.get("logicalPads")
+            and not component.get("uniqueId")
             and not (component.get("deviceUuid") and not component.get("footprintUuid"))
             and not re.fullmatch(r"TP\d+", ref, re.I))
 
@@ -635,7 +636,7 @@ def check_inspected_pcb(evidence: dict, pcb: Optional[dict], *, inspect_error=No
                 if identity:
                     checks.append(identity)
             if (not footprint_missing_failed and not on_pcb.get("hasPadDefinitions", False)
-                    and (pins or on_pcb["pads"] or on_pcb.get("logicalPads"))):
+                    and (required or pins or on_pcb["pads"] or on_pcb.get("logicalPads"))):
                 checks.append(_finding(
                     f"PADS-{ref}", f"{ref} 封装焊盘定义", "unknown",
                     f"PCB 器件 {ref} 缺少封装 PAD 定义，仅凭逻辑 PAD_NET 无法确认物理焊盘连接。",
