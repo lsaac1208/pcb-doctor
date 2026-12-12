@@ -110,12 +110,26 @@ class DemoCommandTests(unittest.TestCase):
             self.assertNotEqual(inside.returncode, 0)
             self.assertFalse(PROJECT_HTML.exists())
 
-            # Case-insensitive path alias (e.g. EXAMPLES/ on macOS) must also be rejected.
-            case_alias = ROOT / "EXAMPLES" / "demo-board" / "case-alias-leak.html"
-            self.assertFalse((BOARD / "case-alias-leak.html").exists())
-            alias_run = run_demo("--html-out", str(case_alias), cwd=folder)
-            self.assertNotEqual(alias_run.returncode, 0)
-            self.assertFalse((BOARD / "case-alias-leak.html").exists())
+            # Symlink aliases pointing to examples/ must be rejected on all OSes.
+            symlink_alias = Path(folder) / "examples-link"
+            try:
+                symlink_alias.symlink_to(ROOT / "examples", target_is_directory=True)
+            except OSError:
+                symlink_alias = None
+            if symlink_alias is not None:
+                sym_target = symlink_alias / "demo-board" / "symlink-alias-leak.html"
+                sym_run = run_demo("--html-out", str(sym_target), cwd=folder)
+                self.assertNotEqual(sym_run.returncode, 0)
+                self.assertFalse((BOARD / "symlink-alias-leak.html").exists())
+
+            # Case-insensitive path alias (e.g. EXAMPLES/ on macOS/Windows) must also be rejected.
+            case_dir = ROOT / "EXAMPLES"
+            if case_dir.exists() and (ROOT / "examples").samefile(case_dir):
+                case_alias = case_dir / "demo-board" / "case-alias-leak.html"
+                self.assertFalse((BOARD / "case-alias-leak.html").exists())
+                alias_run = run_demo("--html-out", str(case_alias), cwd=folder)
+                self.assertNotEqual(alias_run.returncode, 0)
+                self.assertFalse((BOARD / "case-alias-leak.html").exists())
 
 
 if __name__ == "__main__":
