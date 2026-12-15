@@ -236,10 +236,10 @@ class ExtendedChecksTests(unittest.TestCase):
     def test_i2c_external_pullup_checks_connector_population_and_both_nets(self):
         contract = {"BUS_DATA": {"connector": "J1", "rail": "3V3"}}
         for bus, rail, dnp, expected in (
-            ("BUS_DATA", "3V3", (), (True, True, True)),
-            ("BUS_DATA", "3V3", ("J1",), (False, True, True)),
-            ("OTHER_BUS", "3V3", (), (True, False, True)),
-            ("BUS_DATA", "4V", (), (True, True, False)),
+            ("BUS_DATA", "3V3", (), (True, True, True, True, True)),
+            ("BUS_DATA", "3V3", ("J1",), (False, False, False, False, False)),
+            ("OTHER_BUS", "3V3", (), (True, True, False, True, False)),
+            ("BUS_DATA", "4V", (), (True, True, True, False, False)),
         ):
             with self.subTest(bus=bus, rail=rail, dnp=dnp):
                 result, = run_checks(i2c_chip(), passive("J1", bus, rail, ""), dnp=dnp, external_pullups=contract)
@@ -247,10 +247,65 @@ class ExtendedChecksTests(unittest.TestCase):
                 self.assert_verdict(result, I2C, status, severity)
                 self.assertEqual(result["id"], "I2C-PULLUP-BUS_DATA")
                 self.assertIn("J1", result["message"])
+                keys = ("connectorFitted", "isConnector", "carriesNet", "carriesRail", "distinctContacts")
                 self.assertEqual(result["evidence"]["externalPullup"], {
-                    **contract["BUS_DATA"], **dict(zip(("connectorFitted", "carriesNet", "carriesRail"), expected)),
+                    **contract["BUS_DATA"], **dict(zip(keys, expected)),
                 })
                 self.assertEqual(bool(result["fixHint"]), status != "pass")
+
+    def test_i2c_external_pullup_rejects_non_connector_duplicate_pins_and_local_conflicts(self):
+        # An IC (U2, UFAKE1, or J2 carrying compact/suffixed IC footprints SOIC8/SOIC8N/QFN32EP) cannot qualify.
+        for bad_ref, bad_props in (
+            ("U2", {}),
+            ("UFAKE1", {"Connector Type": "header", "FootprintName": "SOIC-8"}),
+            ("J2", {"FootprintName": "SOIC8"}),
+            ("J2", {"FootprintName": "QFN32"}),
+            ("J2", {"FootprintName": "SOIC8N"}),
+            ("J2", {"FootprintName": "QFN32EP"}),
+        ):
+            ic_fake, = run_checks(i2c_chip(), component(bad_ref, [("SDA", "BUS_DATA"), ("VCC", "3V3")], **bad_props),
+                                  external_pullups={"BUS_DATA": {"connector": bad_ref, "rail": "3V3"}})
+            self.assert_verdict(ic_fake, I2C, "fail", "critical")
+            self.assertFalse(ic_fake["evidence"]["externalPullup"]["isConnector"])
+        same_pin = {
+            "props": {"Designator": "J1", "FootprintName": "HDR", "Supplier Part": "C1", "Value": "J1"},
+            "pinInfoMap": {
+                "a": {"name": "1", "number": "1", "net": "BUS_DATA"},
+                "b": {"name": "2", "number": "1", "net": "3V3"},
+            },
+        }
+        dup_pin, = run_checks(i2c_chip(), same_pin,
+                              external_pullups={"BUS_DATA": {"connector": "J1", "rail": "3V3"}})
+        self.assert_verdict(dup_pin, I2C, "fail", "critical")
+        self.assertFalse(dup_pin["evidence"]["externalPullup"]["distinctContacts"])
+
+        # AGND 0R short, 2-hop 0R short, local 5V pullup, and 0R->MID->5V (even with DNP direct/ferrite) fail critically.
+        conn = passive("J1", "BUS_DATA", "3V3", "")
+        contract = {"BUS_DATA": {"connector": "J1", "rail": "3V3"}}
+        agnd_short, = run_checks(i2c_chip(), conn, passive("R1", "BUS_DATA", "AGND", "0R"),
+                                 external_pullups=contract)
+        two_hop, = run_checks(i2c_chip(), conn, passive("R1", "BUS_DATA", "MID", "0R"),
+                              passive("R2", "MID", "GND", "0R"), external_pullups=contract)
+        rail_conflict, = run_checks(i2c_chip(), conn, passive("R1", "BUS_DATA", "5V", "4k7"),
+                                    external_pullups=contract)
+        bridged_conflict, = run_checks(i2c_chip(), conn, passive("R1", "BUS_DATA", "MID", "0R"),
+                                       passive("R2", "MID", "5V", "4k7"), external_pullups=contract)
+        bridged_with_dnp, = run_checks(
+            i2c_chip(), conn, passive("R_DNP", "BUS_DATA", "3V3", "4k7"),
+            passive("R1", "BUS_DATA", "MID", "0R"), passive("R2", "MID", "5V", "4k7"),
+            dnp=("R_DNP",), external_pullups=contract,
+        )
+        bridged_with_dnp_ferrite, = run_checks(
+            i2c_chip(), conn, passive("FB1", "BUS_DATA", "3V3", "0R"),
+            passive("R1", "BUS_DATA", "MID", "0R"), passive("R2", "MID", "5V", "4k7"),
+            dnp=("FB1",), external_pullups=contract,
+        )
+        # Unreadable local pullup cannot mask a missing/unwired external connector failure.
+        bad_conn_and_unknown, = run_checks(i2c_chip(), passive("R1", "BUS_DATA", "3V3", ""),
+                                           external_pullups=contract)
+        for item in (agnd_short, two_hop, rail_conflict, bridged_conflict,
+                     bridged_with_dnp, bridged_with_dnp_ferrite, bad_conn_and_unknown):
+            self.assert_verdict(item, I2C, "fail", "critical", fixable=False)
         result, = run_checks(i2c_chip(), external_pullups=contract)
         self.assert_verdict(result, I2C, "fail", "critical")
         self.assertFalse(result["evidence"]["externalPullup"]["connectorFitted"])

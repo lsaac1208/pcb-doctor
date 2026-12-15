@@ -147,7 +147,7 @@ def _usb_connectors(components, connector):
         ref for ref, component in components.items()
         if re.fullmatch(r"USB[ -]?C|(?:USB[ -]?)?TYPE[ -]?C",
                         str(component["props"].get("Connector Type", "")), re.IGNORECASE)
-        or (ref.startswith(("J", "CN", "USB", "P")) and
+        or (ref.startswith(("J", "CN", "CON", "USB", "P")) and
             {"CC1", "CC2"} <= {pin["name"].upper() for pin in pins(component)})
     ]
 
@@ -232,7 +232,8 @@ def usb_checks(components, basis, effective, omissions, connector, ground):
 
 def nominal_voltage(net):
     voltages = set()
-    for token in net.upper().split("_"):
+    tokens = re.split(r"[_/]+|(?<=[A-Z0-9])-(?=[A-Z0-9])", net.upper())
+    for token in tokens:
         label = token.lstrip("+")
         match = re.fullmatch(r"(\d+)V(\d+)", label)
         if match:
@@ -270,7 +271,7 @@ def voltage_result(props, nominal):
 
 
 def _usb_5v_rails(components, effective, connector, ground):
-    """Recognize VBUS only where both CC nets prove a passive sink topology."""
+    """Recognize VBUS only where every attached USB-C port proves a passive 5V sink."""
     from .rules_ext import _power_label
 
     connections = defaultdict(list)
@@ -279,7 +280,14 @@ def _usb_5v_rails(components, effective, connector, ground):
             connections[pin["net"]].append((ref, pin))
     resistors = between(components, "R")
     eligible, ambiguous = set(), set()
-    for ref in _usb_connectors(components, connector):
+    usb_refs = sorted({
+        *_usb_connectors(components, None),
+        *([connector] if connector else ()),
+        *(ref for ref, component in components.items()
+          if not re.match(r"^(?:R|C|L|F|FB)(?:\d|_|$)", ref, re.I)
+          and {"CC1", "CC2"} <= {pin["name"].upper() for pin in pins(component)}),
+    })
+    for ref in usb_refs:
         if ref not in components or ref not in effective:
             continue
         terminals = pins(components[ref])
@@ -360,24 +368,39 @@ def power_checks(components, basis, effective, omissions, ground, *, rail_voltag
             nominal = nominal_voltage(net) or nominal_voltage(pin["name"])
             voltage_source = ""
             declared = declared_rails.get(net)
-            conflict = declared is not None and nominal is not None and nominal != declared
-            if conflict:
-                voltage_source = "order-intent-conflict"
-            elif declared is not None:
-                nominal, voltage_source = declared, "order-intent"
-            elif nominal is None and VBUS_NET.search(net):
+            inferred = None
+            if VBUS_NET.search(net):
                 if usb_rails is None:
                     usb_rails = set(_usb_5v_rails(components, effective, connector, ground))
                 if net in usb_rails:
-                    nominal, voltage_source = Decimal("5"), "usb-c-5v-only-topology"
+                    inferred = Decimal("5")
+            baseline = nominal if nominal is not None else inferred
+            # A verified 5V USB-C bus can carry higher nominal labels (e.g. VBUS-12V), never < 5V.
+            inferred_conflict = nominal is not None and inferred is not None and nominal < inferred
+            declared_conflict = (declared is not None and baseline is not None
+                                 and ((nominal is not None and declared != nominal)
+                                      or (nominal is None and inferred is not None and declared < inferred)))
+            conflict = inferred_conflict or declared_conflict
+            if conflict:
+                nominal = nominal if nominal is not None else inferred
+                voltage_source = "order-intent-conflict" if declared_conflict else "vbus-topology-conflict"
+            elif declared is not None:
+                nominal, voltage_source = declared, "order-intent"
+            elif nominal is None and inferred is not None:
+                nominal, voltage_source = inferred, "usb-c-5v-only-topology"
             voltage_evidence = {"voltageSource": voltage_source} if voltage_source else {}
             if voltage_source:
                 voltage_evidence["nominalVoltage"] = float(nominal)
                 evidence.update(voltage_evidence)
             if conflict:
+                conflict_message = (
+                    "声明轨压与网络名称标称电压冲突。"
+                    if declared_conflict else "网络名称标称电压与 USB-C 5V 被动下沉拓扑冲突。"
+                )
+                extra = {"declaredVoltage": float(declared)} if declared is not None else {}
                 yield finding(rule, f"{identifier}-VOLTAGE-CONFLICT", f"{ref} 轨压声明", "unknown",
-                              "声明轨压与网络名称标称电压冲突。", severity="warning", target=target,
-                              evidence=dict(voltage_evidence, declaredVoltage=float(declared)))
+                              conflict_message, severity="warning", target=target,
+                              evidence=dict(voltage_evidence, **extra))
             candidates = capacitors.get(frozenset((net, ground)), []) if net and net != ground else []
             fitted = [cap for cap in candidates if cap in effective]
             evidence.update(capacitors=candidates, installedCapacitors=fitted)

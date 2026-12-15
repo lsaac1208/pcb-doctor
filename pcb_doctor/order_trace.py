@@ -71,25 +71,32 @@ def _rail_requirement(net, checks):
         problem = next((check for check in voltage_checks if check["status"] == status), None)
         if problem is not None:
             return status, problem["message"]
+    if any(check["status"] == "pass" and check["evidence"].get("voltageSource") == "order-intent"
+           for check in voltage_checks):
+        return "pass", f"已将声明轨压应用到 {net} 的电源耐压检查并核验通过。"
+    if any(check["status"] == "fail" for check in matching):
+        failing = next(check for check in matching if check["status"] == "fail")
+        return "fail", failing["message"]
     if any(check["evidence"].get("voltageSource") == "order-intent" for check in matching):
-        return "pass", f"已将声明轨压应用到 {net} 的电源检查。"
+        return "unknown", f"{net} 上的已装配去耦电容缺少额定电压属性，无法核验声明轨压裕量。"
     return "unknown", f"当前快照没有可应用声明轨压的 {net} 电源检查。"
 
 
 def _pullup_requirement(net, spec, checks, fitted):
     matching = [check for check in checks if check["ruleId"] == "R-I2C-PULLUP"
                 and check["target"].get("net") == net]
+    connector, rail = spec["connector"], spec["rail"]
+    if connector not in fitted:
+        return "fail", f"目标变体 BOM 缺少跨板连接器 {connector}。"
     for status in ("fail", "unknown"):
         problem = next((check for check in matching if check["status"] == status), None)
         if problem is not None:
             return status, problem["message"]
-    connector, rail = spec["connector"], spec["rail"]
-    if connector not in fitted:
-        return "fail", f"目标变体 BOM 缺少跨板连接器 {connector}。"
     for check in matching:
         evidence = check["evidence"].get("externalPullup", {})
         if (evidence.get("connector") == connector and evidence.get("rail") == rail
-                and all(evidence.get(key) for key in ("connectorFitted", "carriesNet", "carriesRail"))):
+                and all(evidence.get(key) for key in (
+                    "connectorFitted", "isConnector", "carriesNet", "carriesRail", "distinctContacts"))):
             return "pass", f"已核验 {connector} 的目标装配以及 {net} 和 {rail} 的连接。"
     return "unknown", f"当前快照缺少 {net} 经 {connector} 的跨板上拉核验。"
 

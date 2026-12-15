@@ -1,5 +1,6 @@
 """Native board and drill geometry controls independent of the original project files."""
 from itertools import permutations
+import math
 from pathlib import Path
 import unittest
 import zipfile
@@ -72,6 +73,26 @@ class NativeGeometryTests(unittest.TestCase):
         verdict, _, proof = outline(ROUND_RECT + repeated)
         self.assertEqual((verdict, proof["actual"], proof["extra"]), ("pass", 12, 0))
 
+    def test_rounded_slot_subgrid_mil_rounding_collapses_matching_gerber(self):
+        # 0.8 mm wide vertical slot with R0.4 mm and 1.4 mm horizontal slot with R0.7 mm
+        slot_08 = ["R", 3228.3465, -1732.2835, 31.4961, 255.9055, 0, 15.748]
+        gko_08 = (b"G01X8200000Y-5010000D02*\nG01X8200000Y-4440000D01*\n"
+                  b"G02X8240000Y-4400000I40000J0D01*\nG01X8240000Y-4400000D01*\n"
+                  b"G02X8280000Y-4440000I0J-40000D01*\nG01X8280000Y-5010000D01*\n"
+                  b"G02X8240000Y-5050000I-40000J0D01*\nG01X8240000Y-5050000D01*\n"
+                  b"G02X8200000Y-5010000I0J40000D01*\n")
+        verdict, _, proof = outline(gko_08, {"outlinePaths": [slot_08]})
+        self.assertEqual((verdict, proof["expected"], proof["actual"], proof["missing"], proof["extra"]),
+                         ("pass", 6, 6, 0, 0))
+        slot_14 = ["R", 0, 0, 100, 55.1181, 0, 27.5591]
+        gko_14 = (b"G01X0Y-70000D02*\nG01X0Y-70000D01*\n"
+                  b"G02X70000Y0I70000J0D01*\nG01X184000Y0D01*\n"
+                  b"G02X254000Y-70000I0J-70000D01*\nG01X254000Y-70000D01*\n"
+                  b"G02X184000Y-140000I-70000J0D01*\nG01X70000Y-140000D01*\n"
+                  b"G02X0Y-70000I0J70000D01*\n")
+        verdict14, _, proof14 = outline(gko_14, {"outlinePaths": [slot_14]})
+        self.assertEqual((verdict14, proof14["expected"], proof14["actual"]), ("pass", 6, 6))
+
     def test_gerber_zero_radius_rejected_but_full_circles_preserved(self):
         for mode, direction in ((b"G02", -1), (b"G03", 1)):
             with self.subTest(mode=mode):
@@ -109,6 +130,48 @@ class NativeGeometryTests(unittest.TestCase):
         self.assertEqual(outline(drawing, {"outlinePaths": [path]})[0], "pass")
         path[3] = 90
         self.assertEqual(outline(drawing, {"outlinePaths": [path]})[0], "fail")
+
+    def test_nearly_full_arc_cannot_match_tiny_sweep_with_close_endpoints(self):
+        theta_small = math.radians(0.002)
+        end_small = (1000.0 * math.cos(theta_small), 1000.0 * math.sin(theta_small))
+        # Both arcs share near-identical endpoints within 1 um, yet opposite midpoints (r = 25.4 mm).
+        small_gerber = (
+            b"G01X2540000Y0D02*\n"
+            b"G03X2540000Y89I-2540000J0D01*\n"
+            b"G01X2540000Y0D01*\n"
+        )
+        full_pcb = [1000.0, 0.0, "ARC", 359.998, end_small[0], -end_small[1], "L", 1000.0, 0.0]
+        self.assertEqual(outline(small_gerber, {"outlinePaths": [full_pcb]})[0], "fail")
+
+    def test_micro_rectangle_and_empty_contour_reject_false_zero_edge_pass(self):
+        micro_pcb = {"outlinePaths": [["R", 0, 0, 0.008, 0.008, 0, 0]]}
+        zero_draw = b"G01X0Y0D02*\nG01X0Y0D01*\n"
+        with self.assertRaises(EvidenceError):
+            outline(zero_draw, micro_pcb)
+        with self.assertRaises(EvidenceError):
+            outline(zero_draw, {"outlinePaths": [["R", 0, 0, 100, 100, 0, 0]]})
+
+    def test_straddling_slot_seam_and_zero_area_folded_polygon(self):
+        # Seam endpoints at 0.400004 mm vs 0.400006 mm straddle 0.400005 -> Gerber emits 8 edges, preserved!
+        width_mil = 0.80001 / 0.0254  # 31.496456...
+        r_mil = 0.399999 / 0.0254
+        slot_straddle = ["R", 0.000005 / 0.0254, 0, width_mil, 100, 0, r_mil]
+        # Build matching 8-edge Gerber with explicit 1-tick seams at 40000 -> 40001:
+        gko_straddle = (
+            b"G01X0Y-214000D02*\nG01X0Y-40000D01*\n"
+            b"G02X40000Y0I40000J0D01*\nG01X40001Y0D01*\n"
+            b"G02X80001Y-40000I0J-40000D01*\nG01X80001Y-214000D01*\n"
+            b"G02X40001Y-254000I-40000J0D01*\nG01X40000Y-254000D01*\n"
+            b"G02X0Y-214000I0J40000D01*\n"
+        )
+        verdict, _, proof = outline(gko_straddle, {"outlinePaths": [slot_straddle]})
+        self.assertEqual((verdict, proof["expected"], proof["actual"]), ("pass", 8, 8))
+
+        # Zero-area folded line traced out and back must be rejected.
+        folded = [0, 0, "L", 100, 0, 0, 0]
+        folded_gko = b"G01X0Y0D02*\nG01X254000Y0D01*\nG01X0Y0D01*\n"
+        with self.assertRaisesRegex(EvidenceError, "面积为零"):
+            outline(folded_gko, {"outlinePaths": [folded]})
 
     def test_invalid_poly_segments_raise_evidence_errors(self):
         for path in ([], [0, 0], [0, 0, 10, 0, 0, 0], [0, 0, "Q", 10, 0, 0, 0],

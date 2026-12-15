@@ -259,7 +259,30 @@ def _finite(value):
     return value
 
 
-def _arc_edge(a, sweep, b):
+def _arc_midpoint(ax, ay, cx, cy, sweep_rad):
+    start = math.atan2(ay - cy, ax - cx)
+    radius = math.hypot(ax - cx, ay - cy)
+    angle = start + sweep_rad / 2.0
+    return cx + radius * math.cos(angle), cy + radius * math.sin(angle)
+
+
+def _gerber_arc_edge(start, end, center, direction):
+    ax, ay = start
+    bx, by = end
+    cx, cy = center
+    if start == end:
+        sweep_rad = direction * 2.0 * math.pi
+    else:
+        ra = math.atan2(ay - cy, ax - cx)
+        rb = math.atan2(by - cy, bx - cx)
+        sweep_rad = (rb - ra) % (2.0 * math.pi)
+        if direction < 0:
+            sweep_rad -= 2.0 * math.pi
+    mx, my = _arc_midpoint(ax, ay, cx, cy, sweep_rad)
+    return ax, ay, bx, by, cx, cy, direction, mx, my
+
+
+def _arc_edge(a, sweep, b, *, include_midpoint=False):
     if not 0 < abs(sweep) < 360 or a == b:
         raise EvidenceError("PCB 板框圆弧参数无效")
     # The signed offset from the chord midpoint is half the chord times cot(theta/2).
@@ -274,34 +297,57 @@ def _arc_edge(a, sweep, b):
     bx, by = b
     cx = (ax + bx) / 2.0 - (by - ay) * 0.5 * cot
     cy = (ay + by) / 2.0 + (bx - ax) * 0.5 * cot
-    return a + b + (_finite(cx), _finite(cy), 1 if sweep > 0 else -1)
+    edge = a + b + (_finite(cx), _finite(cy), 1 if sweep > 0 else -1)
+    if not include_midpoint:
+        return edge
+    mx, my = _arc_midpoint(ax, ay, cx, cy, math.radians(sweep))
+    return edge + (_finite(mx), _finite(my))
 
 
-def _edges(path):
+def _edges(path, *, include_midpoint=False, scale=None):
     """Emit directed lines and arcs, in mm. R has its origin at top left."""
     unsupported = "仅支持嘉立创未旋转矩形、圆角矩形和直线/圆弧闭合多边形板框"
     if not isinstance(path, list) or len(path) < 3:
         raise EvidenceError(unsupported)
     if path[0] == "R" and len(path) == 7:
         x, y, width, height, rotation, radius = (_finite(v) * MIL for v in path[1:])
-        if rotation or min(width, height) <= 0 or not 0 <= 2 * radius <= min(width, height):
+        if rotation or min(width, height) <= TOLERANCE or not 0 <= 2 * radius <= min(width, height) + 1e-5:
             raise EvidenceError("仅支持未旋转的矩形和圆角矩形板框")
+        radius = min(radius, min(width, height) / 2.0)
+
+        def same_grid(first_val, second_val):
+            return scale is not None and round(first_val * scale) == round(second_val * scale)
+
+        # Snap full-radius slot seams only when they collapse to the same Gerber coordinate tick.
+        snap_x = abs(width - 2 * radius) < 1e-5 and same_grid(x + radius, x + width - radius)
+        snap_y = abs(height - 2 * radius) < 1e-5 and same_grid(y - radius, y - height + radius)
+        left_x = x + width / 2.0 if snap_x else x + radius
+        right_x = x + width / 2.0 if snap_x else x + width - radius
+        top_y = y - height / 2.0 if snap_y else y - radius
+        bottom_y = y - height / 2.0 if snap_y else y - height + radius
         right, bottom = x + width, y - height
-        points = [(x, bottom + radius), (x, y - radius), (x + radius, y), (right - radius, y),
-                  (right, y - radius), (right, bottom + radius), (right - radius, bottom), (x + radius, bottom)]
-        centers = [(x + radius, y - radius), (right - radius, y - radius),
-                   (right - radius, bottom + radius), (x + radius, bottom + radius)]
+        points = [(x, bottom_y), (x, top_y), (left_x, y), (right_x, y),
+                  (right, top_y), (right, bottom_y), (right_x, bottom), (left_x, bottom)]
+        centers = [(left_x, top_y), (right_x, top_y), (right_x, bottom_y), (left_x, bottom_y)]
         for i, a in enumerate(points):
             b = points[(i + 1) % len(points)]
             if a != b:
-                yield a + b + ((*centers[i // 2], -1) if i % 2 else ())
+                if i % 2:
+                    center = centers[i // 2]
+                    edge = a + b + (*center, -1)
+                    if include_midpoint:
+                        edge += _arc_midpoint(*a, *center, -math.pi / 2.0)
+                    yield edge
+                else:
+                    yield a + b
         return
 
     if isinstance(path[0], str):
         raise EvidenceError(unsupported)
     first = current = (_finite(path[0]) * MIL, _finite(path[1]) * MIL)
     pos = 2
-    drawn = False
+    edges = []
+    area = 0.0
     while pos < len(path):
         op = path[pos]
         pos += 1
@@ -315,20 +361,27 @@ def _edges(path):
             pos += size
             end = (_finite(args[-2]) * MIL, _finite(args[-1]) * MIL)
             if op == "ARC":
-                yield _arc_edge(current, _finite(args[0]), end)
+                sweep_deg = _finite(args[0])
+                edge = _arc_edge(current, sweep_deg, end, include_midpoint=include_midpoint)
+                edges.append(edge)
+                sweep_rad = math.radians(sweep_deg)
+                radius = math.hypot(current[0] - edge[4], current[1] - edge[5])
+                area += 0.5 * (current[0] * end[1] - end[0] * current[1])
+                area += 0.5 * (radius ** 2) * (sweep_rad - math.sin(sweep_rad))
             elif current != end:
-                yield current + end
-            else:
-                continue
+                edges.append(current + end)
+                area += 0.5 * (current[0] * end[1] - end[0] * current[1])
             current = end
-            drawn = True
-    if not drawn:
+    if not edges:
         raise EvidenceError(unsupported)
     if current != first:
         raise EvidenceError("PCB 多边形板框未闭合")
+    if abs(area) <= 1e-7:
+        raise EvidenceError("PCB 多边形板框面积为零")
+    yield from edges
 
 
-def _drawn_edges(data):
+def _drawn_edges(data, *, include_midpoint=False):
     parse_gerber(data)
     scale = coordinate_scale(data)
     first = current = None
@@ -353,8 +406,12 @@ def _drawn_edges(data):
         elif mode in (b"2", b"3") and i is not None:
             if int(i) == 0 and int(j) == 0:
                 raise EvidenceError("Gerber 板框圆弧参数无效")
-            yield current + end + (current[0] + int(i) / scale, current[1] + int(j) / scale,
-                                   -1 if mode == b"2" else 1)
+            center = (current[0] + int(i) / scale, current[1] + int(j) / scale)
+            direction = -1 if mode == b"2" else 1
+            if include_midpoint:
+                yield _gerber_arc_edge(current, end, center, direction)
+            else:
+                yield current + end + (*center, direction)
         else:
             raise EvidenceError("Gerber 板框圆弧参数无效")
         current = end
@@ -377,8 +434,8 @@ def match_indices(expected, actual, *, reversible=False):
         orientations = [row]
         if reversible:
             reverse = row[2:4] + row[:2]
-            if len(row) == 7:
-                reverse += (*row[4:6], -row[6])
+            if len(row) >= 7:
+                reverse += (*row[4:6], -row[6], *row[7:])
             orientations.append(reverse)
         distances = {}
         for oriented in orientations:
@@ -433,8 +490,15 @@ def compare_outline(members, pcb):
     files = [m["data"] for m in members if "outline" in m["roles"]]
     if len(files) != 1 or layer_label(files[0]) != "BoardOutlineLayer" or not pcb["outlinePaths"]:
         raise EvidenceError("缺少可唯一识别的原生板框")
-    edges = [edge for path in pcb["outlinePaths"] for edge in _edges(path)]
-    result = _compare(edges, list(_drawn_edges(files[0])), reversible=True)
+    drawn = list(_drawn_edges(files[0], include_midpoint=True))
+    scale = coordinate_scale(files[0])
+    edges = [edge for path in pcb["outlinePaths"]
+             for edge in _edges(path, include_midpoint=True, scale=scale)]
+    if not edges or not drawn:
+        raise EvidenceError("板框轮廓为空，无法核验")
+    result = _compare(edges, drawn, reversible=True)
+    for key in ("missingExamplesMm", "extraExamplesMm"):
+        result[key] = [edge[:7] for edge in result[key]]
     if result["missing"] or result["extra"]:
         return "fail", f"板框与 PCB 不符，缺少 {result['missing']} 段，另有 {result['extra']} 段。", result
     return "pass", f"已与 PCB 对照 {len(edges)} 段板框及开槽轮廓，端点、直线与圆弧一致。", result

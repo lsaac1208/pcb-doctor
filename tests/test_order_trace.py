@@ -174,6 +174,15 @@ class OrderTraceTests(unittest.TestCase):
         self.assertEqual((conflict["status"], missing["status"]), ("unknown", "unknown"))
         self.assertIn("冲突", conflict["reason"])
 
+        # Removing rated voltage from capacitors on BOARD_INPUT prevents railVoltages from returning pass.
+        unrated = copy.deepcopy(target)
+        for part in unrated["netlist"]["components"].values():
+            for field in ("Voltage-Supply(Max)", "Rated Voltage", "Voltage Rated", "Voltage Rating"):
+                part["props"].pop(field, None)
+        no_rating_rep = run_preorder(unrated, intent={"schema": "pcb-doctor/order-intent/v1", "name": "缺耐压",
+                                                      "railVoltages": {"BOARD_INPUT": "1000V"}})
+        self.assertEqual(no_rating_rep["intent"]["requirements"][0]["status"], "unknown")
+
     def test_external_pullup_intent_uses_matched_variant_and_both_shipment_files(self):
         target = snapshot("basis")
         parts = {part["props"]["Designator"]: part for part in target["netlist"]["components"].values()}

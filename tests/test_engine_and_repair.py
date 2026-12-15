@@ -378,6 +378,58 @@ class AuditTests(unittest.TestCase):
         self.assertEqual(check["message"], "声明轨压与网络名称标称电压冲突。")
         self.assertFalse(audit(data, rail_voltages={"3V3_MCU": "5V"})["repairPlan"]["applicable"])
 
+    def test_vbus_hyphen_nominal_and_low_intent_conflict_and_multi_connector_guard(self):
+        data = load(ROOT / "examples/demo-board/basis.json")
+        # 1. VBUS-12V and VBUS-PORT1-12V parse as 12 V (not inferred as 5 V), failing a 10 V cap.
+        for rail_name in ("VBUS-12V", "VBUS-PORT1-12V"):
+            high = copy.deepcopy(data)
+            for ref, part in components(high).items():
+                for pin in part["pinInfoMap"].values():
+                    if pin["net"] == "VBUS_5V":
+                        pin["net"] = rail_name
+                    if ref == "J2" and pin["net"] in {"CC1", "CC2"}:
+                        pin["net"] = ""
+            components(high)["C1"]["props"]["Voltage Rating"] = "10V"
+            v12, = [c for c in audit(high)["checks"] if c["id"].endswith("-VOLTAGE-C1")]
+            self.assertEqual((v12["status"], v12["evidence"]["nominalVoltage"]), ("fail", 12.0))
+
+        # 2. Neither explicit 1V override nor VBUS-1V naming can lower verified passive-sink 5V USB-C VBUS.
+        passive_5v = copy.deepcopy(data)
+        for ref, part in components(passive_5v).items():
+            for pin in part["pinInfoMap"].values():
+                if pin["net"] == "VBUS_5V":
+                    pin["net"] = "USB_VBUS"
+                if ref == "J2" and pin["net"] in {"CC1", "CC2"}:
+                    pin["net"] = ""
+        components(passive_5v)["C1"]["props"]["Voltage Rating"] = "6.3V"
+        conflict_rep = audit(passive_5v, rail_voltages={"USB_VBUS": "1V"})
+        conflict, = [c for c in conflict_rep["checks"] if c["id"].endswith("-VOLTAGE-CONFLICT")]
+        self.assertEqual((conflict["status"], conflict["evidence"]["voltageSource"]),
+                         ("unknown", "order-intent-conflict"))
+        vbus_1v = copy.deepcopy(passive_5v)
+        for part in components(vbus_1v).values():
+            for pin in part["pinInfoMap"].values():
+                if pin["net"] == "USB_VBUS":
+                    pin["net"] = "VBUS-1V"
+        conflict_1v, = [c for c in audit(vbus_1v, rail_voltages={"VBUS-1V": "1V"})["checks"]
+                        if c["id"].endswith("-VOLTAGE-CONFLICT")]
+        self.assertEqual(conflict_1v["status"], "unknown")
+        self.assertFalse(any(c["id"].endswith("-VOLTAGE-C1") and c["status"] == "pass"
+                             for c in audit(vbus_1v)["checks"]))
+
+        # 3. Passing --connector J1 cannot blind VBUS inference to another port (J2 or CON2) on the same net.
+        for second_ref in ("J2", "CON2"):
+            multi = copy.deepcopy(passive_5v)
+            if second_ref != "J2":
+                components(multi)["J2"]["props"]["Designator"] = second_ref
+                multi["basisBom"] = multi["basisBom"].replace("\tJ2\t", f"\t{second_ref}\t")
+                multi["effectiveBom"] = multi["effectiveBom"].replace("\tJ2\t", f"\t{second_ref}\t")
+            components(multi)[second_ref]["props"]["DeviceName"] = "CH224K"
+            next(p for p in components(multi)[second_ref]["pinInfoMap"].values())["net"] = "USB_VBUS"
+            c1_chk = next(c for c in audit(multi, connector="J1")["checks"] if c["id"].endswith("-VOLTAGE-C1"))
+            self.assertEqual(c1_chk["status"], "unknown")
+            self.assertNotIn("voltageSource", c1_chk["evidence"])
+
 
 class RepairTests(unittest.TestCase):
     def setUp(self):

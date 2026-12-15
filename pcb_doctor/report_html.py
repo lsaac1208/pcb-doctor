@@ -84,6 +84,8 @@ EVIDENCE_FIELDS = (
     ("pullups", "候选上拉电阻"),
     ("installedPullups", "已装配上拉电阻"),
     ("externalPullup", "跨板连接器核验"),
+    ("isConnector", "有效连接器"),
+    ("distinctContacts", "独立触点校验"),
     ("loadCapacitors", "候选负载电容"),
     ("installedLoadCapacitors", "已装配负载电容"),
     ("resetCapacitors", "复位对地电容"),

@@ -1,5 +1,6 @@
 """Checks for common first-board circuit topologies."""
 
+from collections import defaultdict, deque
 from decimal import Decimal, localcontext
 import re
 
@@ -272,20 +273,95 @@ def _spi_muxes(components, effective, terminals, connections, rails, ground):
                     yield ref, signals, nets, peer
 
 
-def _external_pullup(net, spec, components, effective, connections, rails):
+def _is_connector_component(ref, component):
+    props = component.get("props", {})
+    footprint = str(props.get("FootprintName") or "")
+    if re.search(
+        r"(?<![A-Z0-9])(?:SOIC|SOP|SSOP|TSSOP|MSOP|QFN|QFP|LQFP|BGA|WLCSP|DFN|LGA|SOT|TO[-_]?\d|SC[-_]?\d)",
+        footprint, re.I,
+    ):
+        return False
+    if re.match(r"^(?:U(?!SB(?:[^A-Z]|$))|IC|R|C(?!N|ON)|L|D|LED|Q|K|F|Y|X)", ref, re.I):
+        return False
+    if re.match(r"^(?:J|CN|CON|CONN|HDR|B2B|USB)(?:$|[\d_A-Z])|^P(?:\d|_)", ref, re.I):
+        return True
+    if str(props.get("Connector Type") or "").strip():
+        return True
+    return bool(re.search(
+        r"CONN|HDR|HEADER|RECEPTACLE|SOCKET",
+        f"{footprint} {props.get('LCSC Part Name') or ''}",
+        re.I,
+    ))
+
+
+def _zero_ohm_cluster(start, components, effective, resistors):
+    adjacency = defaultdict(list)
+    for nets, refs in resistors.items():
+        if len(nets) != 2 or "" in nets:
+            continue
+        a, b = sorted(nets)
+        for part in refs:
+            if part not in effective:
+                continue
+            props = components[part]["props"]
+            if is_fuse_or_bead(part, props):
+                continue
+            if resolve_resistor_ohms(effective[part], props)[0] == 0:
+                adjacency[a].append((b, part))
+                adjacency[b].append((a, part))
+    pending = deque([start])
+    via = {start: None}
+    while pending:
+        node = pending.popleft()
+        for neighbor, part in adjacency.get(node, ()):
+            if neighbor not in via:
+                via[neighbor] = (node, part)
+                pending.append(neighbor)
+    return via
+
+
+def _bus_short(start, ground, rails, via):
+    for node in via:
+        if node != start and (node == ground or GROUND_PIN.fullmatch(node.upper()) or node in rails):
+            path = []
+            cursor = node
+            while via[cursor]:
+                prev, part = via[cursor]
+                path.append(part)
+                cursor = prev
+            return node, list(reversed(path))
+    return None, []
+
+
+def _external_pullup(net, spec, components, effective, terminals, connections, rails):
     connector, rail = spec["connector"], spec["rail"]
     fitted = connector in components and connector in effective
-    carries_net = any(ref == connector for ref, _ in connections.get(net, ()))
-    carries_rail = rail in rails and any(ref == connector for ref, _ in connections.get(rail, ()))
+    is_connector = fitted and _is_connector_component(connector, components[connector])
+    pin_numbers = [str(pin["number"]).strip() for pin in terminals.get(connector, ())] if fitted else []
+    duplicate_pins = any(not num for num in pin_numbers) or len(pin_numbers) != len(set(pin_numbers))
+    net_pins = {str(pin["number"]).strip() for pin in terminals.get(connector, ())
+                if pin["net"] == net} if fitted else set()
+    rail_pins = {str(pin["number"]).strip() for pin in terminals.get(connector, ())
+                 if pin["net"] == rail} if fitted else set()
+    carries_net = bool(net_pins) and not duplicate_pins
+    carries_rail = rail in rails and bool(rail_pins) and not duplicate_pins
+    distinct_contacts = bool(net_pins and rail_pins) and net_pins.isdisjoint(rail_pins) and not duplicate_pins
     evidence = {"connector": connector, "rail": rail, "connectorFitted": fitted,
-                "carriesNet": carries_net, "carriesRail": carries_rail}
+                "isConnector": is_connector, "carriesNet": carries_net,
+                "carriesRail": carries_rail, "distinctContacts": distinct_contacts}
     problems = []
     if not fitted:
         problems.append("网表或目标 BOM 无法确认连接器装配")
+    elif not is_connector:
+        problems.append(f"{connector} 不是有效的连接器器件")
+    if duplicate_pins:
+        problems.append(f"{connector} 存在空引脚编号或重复引脚编号")
     if not carries_net:
         problems.append(f"没有连接总线 {net}")
     if not carries_rail:
         problems.append(f"没有连接已识别的供电轨 {rail}")
+    elif carries_net and not distinct_contacts:
+        problems.append(f"总线 {net} 与供电轨 {rail} 不能复用同一连接器引脚")
     if problems:
         return "fail", f"{net} 的跨板连接器 {connector} 未通过核验：{'；'.join(problems)}。", evidence
     return ("pass", f"{net} 经已装配板间连接器 {connector} 外接上拉至 {rail}"
@@ -328,20 +404,28 @@ def _i2c_checks(components, basis, effective, omissions, terminals, connections,
             continue
         ref, pin = bus_pins[0]
         external = (external_pullups or {}).get(net)
-        if external is not None:
-            ground_links, _ = _without_protection(resistors.get(frozenset((net, ground)), ()), components)
-            short = next((part for part in ground_links if part in effective
-                          and resolve_resistor_ohms(effective[part], components[part]["props"])[0] == 0), None)
-            if short:
-                yield _finding("R-I2C-PULLUP", ref, pin, f"{net} I²C 总线短接", "fail",
-                               f"{short} 将 {net} 直接短接到地网络 {ground}。",
-                               evidence={"bridgeResistor": short},
-                               hint="移除总线至地网络的短接，再核对上拉路径。")
-                continue
-        candidates = _pullups(resistors, net, rails)
+        zero_via = _zero_ohm_cluster(net, components, effective, resistors)
+        short_dest, short_path = _bus_short(net, ground, rails, zero_via)
+        if short_dest is not None and (
+                external is not None or short_dest == ground or GROUND_PIN.fullmatch(short_dest.upper())
+                or len(short_path) >= 2):
+            yield _finding("R-I2C-PULLUP", ref, pin, f"{net} I²C 总线短接", "fail",
+                           f"{'、'.join(short_path)} 将 {net} 直接短接到{'供电轨' if short_dest in rails else '地网络'} {short_dest}。",
+                           evidence={"bridgeResistor": short_path[-1], "bridgePath": short_path,
+                                     "conflictingNet": short_dest},
+                           hint="移除总线短接路径，再核对上拉阻值与连接关系。")
+            continue
+        pullup_rails = {part: rail for rail in rails if rail != net
+                        for part in resistors.get(frozenset((net, rail)), ())}
+        bridged_rails = {part: rail for bridged in zero_via if bridged != net
+                         for rail in rails if rail != bridged
+                         for part in resistors.get(frozenset((bridged, rail)), ())
+                         if part in effective and not is_fuse_or_bead(part, components[part]["props"])}
+        candidates = sorted(pullup_rails)
         candidates, protection = _without_protection(candidates, components)
         fitted_protection = [part for part in protection if part in effective]
-        if protection and not candidates:
+        bridged_conflict = external is not None and any(rail != external["rail"] for rail in bridged_rails.values())
+        if protection and not candidates and not bridged_conflict:
             yield _finding(
                 "R-I2C-PULLUP", ref, pin, f"{net} I²C 上拉", "fail",
                 f"{net} 上的 {'、'.join(protection)} 是 PTC 或磁珠，不能充当上拉，也不把它当成 0 Ω 跳线。",
@@ -395,7 +479,8 @@ def _i2c_checks(components, basis, effective, omissions, terminals, connections,
             for part in candidates:
                 if _restorable(part, components, basis, omissions):
                     ohms, _ = resolved[part]
-                    if ohms is not None and 1_000 <= ohms <= 22_000:
+                    if ohms is not None and 1_000 <= ohms <= 22_000 and (
+                            external is None or pullup_rails.get(part) == external["rail"]):
                         restore = part
                         break
             selected = restore or candidates[0]
@@ -406,11 +491,27 @@ def _i2c_checks(components, basis, effective, omissions, terminals, connections,
         if fitted_protection:
             evidence["seriesProtection"] = fitted_protection
         _add_resistor_sources(evidence, selected, resolved, components)
-        if external is not None and (status == "pass" or not candidates):
-            external_status, external_message, external_evidence = _external_pullup(
-                net, external, components, effective, connections, rails)
+        all_rails = {**bridged_rails, **{part: pullup_rails[part] for part in fitted}} if external is not None else {}
+        conflicting = [part for part, r in all_rails.items() if r != external["rail"]] if external is not None else []
+        if conflicting and (status != "fail" or not candidates or any(part in bridged_rails for part in conflicting)):
+            restore = None
+            status, severity = "fail", "critical"
+            other_rail = all_rails[conflicting[0]]
+            _, _, external_evidence = _external_pullup(
+                net, external, components, effective, terminals, connections, rails)
             evidence["externalPullup"] = external_evidence
-            if not candidates or external_status == "fail":
+            message = (f"{net} 本地已装配上拉 {'、'.join(conflicting)} 接到 {other_rail}，"
+                       f"与跨板声明供电轨 {external['rail']} 冲突。")
+            hint = "核对跨板与本板共用供电轨，消除冲突上拉路径。"
+        elif external is not None and (status != "fail" or not candidates):
+            external_status, external_message, external_evidence = _external_pullup(
+                net, external, components, effective, terminals, connections, rails)
+            evidence["externalPullup"] = external_evidence
+            if external_status == "fail" and status != "fail":
+                status, message = external_status, external_message
+                severity = "critical"
+                hint = "核对跨板连接器的目标装配、总线与供电轨连接。"
+            elif not candidates:
                 status, message = external_status, external_message
                 severity = "info" if status == "pass" else "critical"
                 hint = "" if status == "pass" else "核对跨板连接器的目标装配、总线与供电轨连接。"
