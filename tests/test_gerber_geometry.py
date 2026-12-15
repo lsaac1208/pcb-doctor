@@ -5,7 +5,7 @@ import unittest
 import zipfile
 
 from pcb_doctor import EvidenceError
-from pcb_doctor.gerber_geometry import _compare, compare_outline, compare_plated, parse_gerber
+from pcb_doctor.gerber_geometry import _compare, _drawn_edges, compare_outline, compare_plated, parse_gerber
 from pcb_doctor.pcb_sync import inspect_project_pcb
 from pcb_doctor.preorder import check_gerber_archive
 
@@ -65,6 +65,66 @@ class NativeGeometryTests(unittest.TestCase):
                      ROUND_RECT.replace(b"I25400", b"I26400") + CUTOUT):
             with self.subTest(draw=data):
                 self.assertEqual(outline(data)[0], "fail")
+
+    def test_zero_length_lines_do_not_add_edges_to_cutouts(self):
+        repeated = CUTOUT.replace(b"D02*\n", b"D02*\nG01X50800Y-50800D01*\n")
+        repeated += b"G01X50800Y-50800D01*\n"
+        verdict, _, proof = outline(ROUND_RECT + repeated)
+        self.assertEqual((verdict, proof["actual"], proof["extra"]), ("pass", 12, 0))
+
+    def test_gerber_zero_radius_rejected_but_full_circles_preserved(self):
+        for mode, direction in ((b"G02", -1), (b"G03", 1)):
+            with self.subTest(mode=mode):
+                start = HEADER + b"G01X0Y0D02*\n" + mode + b"X0Y0"
+                with self.assertRaisesRegex(EvidenceError, "Gerber 板框圆弧参数无效"):
+                    list(_drawn_edges(start + b"I0J0D01*\nM02*\n"))
+                self.assertEqual(list(_drawn_edges(start + b"I25400J0D01*\nM02*\n")),
+                                 [(0, 0, 0, 0, 0.254, 0, direction)])
+
+    def test_clockwise_poly_arcs_match_rounded_rectangle(self):
+        path = [0, -90, "L", 0, -90, 0, -10, "ARC", -90, 10, 0,
+                "L", 90, 0, "ARC", -90, 100, -10,
+                "L", 100, -90, "ARC", -90, 90, -100,
+                "L", 10, -100, "ARC", -90, 0, -90]
+        pcb = {"outlinePaths": [path]}
+        verdict, _, proof = outline(ROUND_RECT, pcb)
+        self.assertEqual((verdict, proof["expected"], proof["actual"]), ("pass", 8, 8))
+        path[path.index("ARC") + 1] = 90
+        self.assertEqual(outline(ROUND_RECT, pcb)[0], "fail")
+
+    def test_counterclockwise_semicircle_and_grouped_arcs(self):
+        start = b"G01X0Y0D02*\n"
+        arc = b"G03X0Y0I-127000J0D01*\n"
+        path = [0, 0, "L", 100, 0, "ARC", 180, 0, 0]
+        drawing = start + b"G01X254000Y0D01*\n" + arc
+        self.assertEqual(outline(drawing, {"outlinePaths": [path]})[0], "pass")
+        self.assertEqual(outline(drawing.replace(b"G03", b"G02"), {"outlinePaths": [path]})[0], "fail")
+        circle = [0, 0, "ARC", 180, 100, 0, 180, 0, 0]
+        drawing = start + b"G03X254000Y0I127000J0D01*\n" + arc
+        self.assertEqual(outline(drawing, {"outlinePaths": [circle]})[0], "pass")
+
+    def test_major_arc_uses_center_on_opposite_side_of_chord(self):
+        path = [0, 0, "ARC", 270, 10, 10, "L", 0, 0]
+        drawing = b"G01X0Y0D02*\nG03X25400Y25400I25400J0D01*\nG01X0Y0D01*\n"
+        self.assertEqual(outline(drawing, {"outlinePaths": [path]})[0], "pass")
+        path[3] = 90
+        self.assertEqual(outline(drawing, {"outlinePaths": [path]})[0], "fail")
+
+    def test_invalid_poly_segments_raise_evidence_errors(self):
+        for path in ([], [0, 0], [0, 0, 10, 0, 0, 0], [0, 0, "Q", 10, 0, 0, 0],
+                     [0, 0, "L"], [0, 0, "L", 0, 0], [0, 0, "L", 1],
+                     [0, 0, "L", 10, 0, 0, 0, "ARC"], [0, 0, "ARC", "L", 10, 0, 0, 0],
+                     [0, 0, "ARC", 90, 10], [0, 0, "ARC", 90, 10, "L", 0, 0],
+                     [0, 0, "ARC", 90, 0, 0], [0, 0, "L", 10, 0, "ARC", 90, 0, 0, 1]):
+            with self.subTest(path=path), self.assertRaises(EvidenceError):
+                outline(ROUND_RECT, {"outlinePaths": [path]})
+        for sweep in (0, 360, -360, 450, None, True, float("nan"), float("inf")):
+            path = [0, 0, "L", 10, 0, "ARC", sweep, 0, 0]
+            with self.subTest(sweep=sweep), self.assertRaises(EvidenceError):
+                outline(ROUND_RECT, {"outlinePaths": [path]})
+        for segment in (["L", 10, 0], ["ARC", 90, 10, 0]):
+            with self.subTest(segment=segment), self.assertRaisesRegex(EvidenceError, "PCB 多边形板框未闭合"):
+                outline(ROUND_RECT, {"outlinePaths": [[0, 0, *segment]]})
 
     def test_non_native_coordinates_do_not_prove_a_match(self):
         for drawing in (b"", ROUND_RECT.splitlines()[1] + b"\n", ROUND_RECT + b"G91*\n",

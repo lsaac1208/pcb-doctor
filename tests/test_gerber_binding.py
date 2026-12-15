@@ -6,7 +6,7 @@ import zipfile
 
 from pcb_doctor import EvidenceError
 from pcb_doctor.gerber_binding import _copper, _flashes, probe_checks
-from pcb_doctor.pcb_sync import inspect_project_pcb
+from pcb_doctor.pcb_sync import _pad_centers, inspect_project_pcb
 from pcb_doctor.preorder import _ROLE_ORDER, _classify, _role_check
 
 
@@ -39,6 +39,51 @@ class GerberBindingTests(unittest.TestCase):
             names.add(name)
         self.assertEqual(len(names), 46)
         self.assertEqual(self.checks()["GERBER-PADS"][2]["compared"], 55)
+
+    def test_bottom_rotation_and_layer_swap_bind_probe_and_copper(self):
+        definitions = {
+            "p1": {"num": 1, "centerX": 10, "centerY": 5, "layerId": 1},
+            "p2": {"num": 2, "centerX": -7, "centerY": 3, "layerId": 2},
+        }
+        component = self.pcb["components"]["C1"]
+        component.update(layerType="BOTTOM", layerId=2)
+        placement = self.probe["components"]["rows"][0]
+        first, second = self.probe["pins"]["rows"][:2]
+        self.assertEqual((placement[1], first[1], second[1]), ("C1", "C1_1", "C1_2"))
+        top, bottom = self.files[TOP], self.files[BOTTOM]
+
+        def flash(data, x, y):
+            # 1 mil is 2540 file units in the demo's 4.5 mm format.
+            return data.replace(b"M02*", f"G01X{x * 2540}Y{y * 2540}D03*\nM02*".encode())
+
+        for angle, bot_xy, top_xy in (
+            (0, (730, -325), (713, -323)),
+            (90, (725, -310), (723, -327)),
+            (180, (710, -315), (727, -317)),
+            (270, (715, -330), (717, -313)),
+        ):
+            with self.subTest(angle=angle):
+                component["angle"] = angle
+                component["padCenters"] = _pad_centers(definitions, [], component, component["layerType"])
+                placement[2], placement[5] = "B", angle
+                first[2:5] = [*bot_xy, "B"]
+                second[2:5] = [*top_xy, "T"]
+                self.files[BOTTOM] = flash(bottom, *bot_xy)
+                self.files[TOP] = flash(top, *top_xy)
+                checks = self.checks()
+                self.assertEqual(checks["GERBER-BOARD"][0], "pass")
+                self.assertEqual(checks["GERBER-PADS"][0], "pass")
+
+                self.files[BOTTOM] = bottom
+                self.assertEqual(self.checks()["GERBER-PADS"][2]["missing"], 1)
+                # Even matching probe and copper on the original sides must fail.
+                first[4], second[4] = "T", "B"
+                self.files[TOP] = flash(top, *bot_xy)
+                self.files[BOTTOM] = flash(bottom, *top_xy)
+                checks = self.checks()
+                self.assertEqual(checks["GERBER-BOARD"][0], "fail")
+                self.assertEqual(checks["GERBER-PADS"][0], "fail")
+                self.assertEqual(checks["GERBER-PADS"][2]["centerConflicts"], ["C1_1", "C1_2"])
 
     def test_probe_and_copper_cannot_move_together_to_a_decoy(self):
         pin = self.probe["pins"]["rows"][0]

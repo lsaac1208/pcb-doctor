@@ -184,7 +184,7 @@ def _pad_centers(definitions, links, placement, layer_type):
         if any(type(n) not in (int, float) or not math.isfinite(n) for n in (x, y)):
             raise ValueError(f"PAD {element} 中心坐标无效")
         if layer_type == "BOTTOM":
-            x = -x
+            y = -y
         world_x = (placement["x"] + x * cosine - y * sine) * MIL
         world_y = (placement["y"] + x * sine + y * cosine) * MIL
         if not math.isfinite(world_x) or not math.isfinite(world_y):

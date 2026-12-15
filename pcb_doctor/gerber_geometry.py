@@ -259,10 +259,29 @@ def _finite(value):
     return value
 
 
+def _arc_edge(a, sweep, b):
+    if not 0 < abs(sweep) < 360 or a == b:
+        raise EvidenceError("PCB 板框圆弧参数无效")
+    # The signed offset from the chord midpoint is half the chord times cot(theta/2).
+    if math.isclose(abs(sweep), 180.0, rel_tol=0.0, abs_tol=1e-9):
+        cot = 0.0
+    else:
+        tangent = math.tan(math.radians(sweep) / 2.0)
+        if not tangent:
+            raise EvidenceError("PCB 板框圆弧参数无效")
+        cot = 1.0 / tangent
+    ax, ay = a
+    bx, by = b
+    cx = (ax + bx) / 2.0 - (by - ay) * 0.5 * cot
+    cy = (ay + by) / 2.0 + (bx - ax) * 0.5 * cot
+    return a + b + (_finite(cx), _finite(cy), 1 if sweep > 0 else -1)
+
+
 def _edges(path):
-    """Emit directed lines and quarter arcs, in mm. R has its origin at top left."""
-    if not isinstance(path, list) or not path:
-        raise EvidenceError("无法还原当前 PCB 的板框图元")
+    """Emit directed lines and arcs, in mm. R has its origin at top left."""
+    unsupported = "仅支持嘉立创未旋转矩形、圆角矩形和直线/圆弧闭合多边形板框"
+    if not isinstance(path, list) or len(path) < 3:
+        raise EvidenceError(unsupported)
     if path[0] == "R" and len(path) == 7:
         x, y, width, height, rotation, radius = (_finite(v) * MIL for v in path[1:])
         if rotation or min(width, height) <= 0 or not 0 <= 2 * radius <= min(width, height):
@@ -276,15 +295,37 @@ def _edges(path):
             b = points[(i + 1) % len(points)]
             if a != b:
                 yield a + b + ((*centers[i // 2], -1) if i % 2 else ())
-    elif len(path) >= 9 and path[2] == "L" and len(path) % 2 == 1:
-        values = [_finite(v) * MIL for v in path[:2] + path[3:]]
-        points = list(zip(values[::2], values[1::2]))
-        if points[0] != points[-1]:
-            raise EvidenceError("PCB 多边形板框未闭合")
-        for a, b in zip(points, points[1:]):
-            yield a + b
-    else:
-        raise EvidenceError("仅支持嘉立创未旋转矩形、圆角矩形和直线闭合多边形板框")
+        return
+
+    if isinstance(path[0], str):
+        raise EvidenceError(unsupported)
+    first = current = (_finite(path[0]) * MIL, _finite(path[1]) * MIL)
+    pos = 2
+    drawn = False
+    while pos < len(path):
+        op = path[pos]
+        pos += 1
+        if op not in ("L", "ARC") or pos == len(path) or isinstance(path[pos], str):
+            raise EvidenceError(unsupported)
+        size = 2 if op == "L" else 3
+        while pos < len(path) and not isinstance(path[pos], str):
+            args = path[pos:pos + size]
+            if len(args) != size or any(isinstance(value, str) for value in args):
+                raise EvidenceError(unsupported)
+            pos += size
+            end = (_finite(args[-2]) * MIL, _finite(args[-1]) * MIL)
+            if op == "ARC":
+                yield _arc_edge(current, _finite(args[0]), end)
+            elif current != end:
+                yield current + end
+            else:
+                continue
+            current = end
+            drawn = True
+    if not drawn:
+        raise EvidenceError(unsupported)
+    if current != first:
+        raise EvidenceError("PCB 多边形板框未闭合")
 
 
 def _drawn_edges(data):
@@ -307,8 +348,11 @@ def _drawn_edges(data):
         elif not current:
             raise EvidenceError("Gerber 板框缺少起点")
         elif mode == b"1" and i is None:
-            yield current + end
+            if current != end:
+                yield current + end
         elif mode in (b"2", b"3") and i is not None:
+            if int(i) == 0 and int(j) == 0:
+                raise EvidenceError("Gerber 板框圆弧参数无效")
             yield current + end + (current[0] + int(i) / scale, current[1] + int(j) / scale,
                                    -1 if mode == b"2" else 1)
         else:

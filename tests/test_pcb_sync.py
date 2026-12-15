@@ -121,8 +121,8 @@ class PCBSyncTests(unittest.TestCase):
                     head("z"), event("PAD", 10, None), event("PAD", 9, dict(pad, num=2)),
                 )), encoding="utf-8")
                 center, = parse_epcb2(self.board)["components"]["R1"]["padCenters"]["1"]
-                self.assertAlmostEqual(center["x"], 95 * 0.0254)
-                self.assertAlmostEqual(center["y"], 40 * 0.0254)
+                self.assertAlmostEqual(center["x"], 105 * 0.0254)
+                self.assertAlmostEqual(center["y"], 60 * 0.0254)
                 self.assertEqual(center["element"], "p")
                 self.append(event("PAD", 12, None), event("PAD", 11, pad))
                 self.assertEqual(parse_epcb2(self.board)["components"]["R1"]["padCount"], 0)
@@ -135,6 +135,31 @@ class PCBSyncTests(unittest.TestCase):
                             record("PAD_NET", pad_record_id("c", "1", "p"), {"padNet": "GND"}))
                 with self.assertRaisesRegex(EvidenceError, "PAD_NET"):
                     parse_epcb2(self.board)
+
+    def test_bottom_mirrors_local_y_before_rotation(self):
+        for angle, first, second in (
+            (0, (110, 45), (93, 47)),
+            (90, (105, 60), (103, 43)),
+            (180, (90, 55), (107, 53)),
+            (270, (95, 40), (97, 57)),
+        ):
+            with self.subTest(angle=angle):
+                self.board.write_text("\n".join((
+                    record("DOCHEAD", "PCB", {"docType": "PCB", "uuid": "PCB"}),
+                    record("LAYER", "l", {"layerId": 2, "layerType": "BOTTOM"}),
+                    record("COMPONENT", "c", {"layerId": 2, "x": 100, "y": 50, "angle": angle}),
+                    record("ATTR", "a", {"parentId": "c", "key": "Designator", "value": "J1"}),
+                    record("ATTR", "f", {"parentId": "c", "key": "Footprint", "value": "fp"}),
+                    record("DOCHEAD", "fp", {"docType": "FOOTPRINT", "uuid": "fp"}),
+                    record("PAD", "p1", {"num": 1, "centerX": 10, "centerY": 5, "layerId": 1}),
+                    record("PAD", "p2", {"num": 2, "centerX": -7, "centerY": 3, "layerId": 2}),
+                )), encoding="utf-8")
+                centers = parse_epcb2(self.board)["components"]["J1"]["padCenters"]
+                for layer, (x, y) in enumerate((first, second), 1):
+                    center, = centers[str(layer)]
+                    self.assertEqual(center["layerId"], layer)
+                    self.assertAlmostEqual(center["x"], x * 0.0254)
+                    self.assertAlmostEqual(center["y"], y * 0.0254)
 
     def test_real_records_and_synced_snapshot(self):
         parsed = inspect_project_pcb(self.project)
