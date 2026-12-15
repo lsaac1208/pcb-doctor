@@ -1,6 +1,6 @@
 # 多工程跨板卡实测基准（Multi-Board Benchmark）
 
-> 这是早期版本的历史记录，保留当时的输入和结论。本版的发单检查、SPI 识别和工艺标记判定见 [v0.7.0 核验说明](verification-0.7.0.md)，28 板外部基准见 [external-boards-benchmark.md](evidence/external-boards-benchmark.md)。
+> 这是早期版本的历史记录，保留当时的输入和结论。本版的发单检查、SPI 识别和工艺标记判定见 [v0.7.1 核验说明](verification-0.7.1.md)，28 板外部基准见 [external-boards-benchmark.md](evidence/external-boards-benchmark.md)。
 
 本基准汇总 **PCB Doctor v0.6.x** 在 4 个真实嘉立创 `.eprj3` 工程（2 个原创双变体工程 + 2 个外部官方开源 `.eprj3` 工程）及 1 组人工建模电源树夹具上的实测表现，所有数据均来自本机实跑（2026-12-04，macOS，Python 3.9.6，嘉立创 EDA 专业版 `4.1.105`），清晰标注数据来源与适用边界，不做任何美化或夸大。`v0.6.1` 在此基础上进一步补齐 `.epcb2` 嵌入 `DEVICE META` 封装回退、`Voltage Rated` 耐压键名、立创基础库 `Value=""` 阻值溯源与 `CH340B` 悬空 `RST#` 兼容。
 

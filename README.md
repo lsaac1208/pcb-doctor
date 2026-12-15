@@ -21,7 +21,7 @@ python3 -B -m pcb_doctor pre-order examples/demo-board/basis.json --require-full
 
 `examples/demo-board/` 的实物打样和通电对比还没做。`.eext` 在嘉立创 EDA 桌面里的点击导入也还没录屏。离线命令通过，不能写成已经回板或已经在桌面扩展里点过导入。
 
-- **当前源码为 v0.7.0**。历史版本请使用对应标签的说明。详见 [核验范围与回归方法](docs/verification-0.7.0.md)。
+- **当前源码为 v0.7.1**。历史版本请使用对应标签的说明。详见 [核验范围与回归方法](docs/verification-0.7.1.md) 与 [更新日志](CHANGELOG.md)。
 - **运行环境**为 Python 3.9+。核心 CLI、11 个 MCP 工具与本机桥接 `serve` 使用同一套 Python 规则，嘉立创原生检查与跨仓库 `.epcb2` 审计只需标准库。桌面扩展用 JavaScript 做快速检查，配合 `pcb-doctor serve` 可直连完整 Python 规则核验引擎。实机取证需要嘉立创 EDA 专业版。
 - **参赛赛道**为工具生态赛道，`#嘉立创EDA AI生态热身赛` / `#嘉立创EDA CLI API AI硬件开发工具生态热身赛`。
 
@@ -50,7 +50,7 @@ python3 -B -m pcb_doctor pre-order examples/demo-board/basis.json --require-full
 
 **用于发单核验时启用 `--require-full`，或在 MCP 传入 `"require_full": true`**。只有 `orderVerified=true` 才能得到 `pass`。默认模式可单独检查部分文件，缺少发单 BOM 时即使局部检查得到 100 分也不能确认订单。独立的已批准参考 CPL 可通过 `--reference-cpl` 添加。候选对照只说明装配内容是否匹配，无法证明文件来自哪次历史导出。
 
-Gerber 绑定支持带 `FlyingProbeTesting.json` 的嘉立创原生导出，使用未旋转、未镜像、未缩放的毫米外层铜文件。核对器件位置、引脚网络、内铜序号、外层 D03 焊盘中心、受支持的板框与开槽、镀通孔中心、孔径和槽长。缺少对应证据时无法确认整单。该检查未验证全部铜形、走线、非金属化孔、长槽方向、阻抗或上电功能，仍需执行 EDA DRC 和实物验证。
+Gerber 绑定支持带 `FlyingProbeTesting.json` 的嘉立创原生导出，使用未旋转、未镜像、未缩放的毫米外层铜文件。核对器件位置、引脚网络、内铜序号、外层 D03 焊盘中心、受支持的直线与圆弧混合板框与 `"R"` 长槽、镀通孔中心、孔径和槽长。缺少对应证据时无法确认整单。该检查未验证全部铜形、走线、非金属化孔、长槽方向、阻抗或上电功能，仍需执行 EDA DRC 和实物验证。
 
 ## 怎么读 status、completeness 与 orderVerified
 
@@ -104,7 +104,7 @@ python3 -B -m unittest discover -s tests -v
 python3 -m pip install '.[firmware]'
 ```
 
-详见 [完整测试环境、构建与源码包复验](docs/verification-0.7.0.md)。`Ran` 包括跳过的用例，完整环境要求零跳过。外部 9 仓库 28 块公开工程的实测表现见 [公开 EasyEDA Pro 28 板外部基准](docs/evidence/external-boards-benchmark.md)（27/28 成功离线解析，1 个源提交缺少 `.epcb2` 的工程安全报错）。
+详见 [完整测试环境、构建与源码包复验](docs/verification-0.7.1.md)。`Ran` 包括跳过的用例，完整环境要求零跳过。外部 9 仓库 28 块公开工程的实测表现见 [公开 EasyEDA Pro 28 板外部基准](docs/evidence/external-boards-benchmark.md)（27/28 成功离线解析，1 个源提交缺少 `.epcb2` 的工程安全报错）。
 
 ### 2. 嘉立创核心闭环实操（离线即跑）
 
@@ -141,7 +141,7 @@ python3 -B scripts/demo_mcp_client.py
 
 ### 3. 嘉立创扩展与 AI Agent
 
-在源码根目录运行 `python3 -B easyeda-extension/build_eext.py --out /tmp/pcb-doctor-ext-0.7.0.eext`，通过嘉立创 EDA 专业版扩展管理器导入。扩展支持快速体检、核对发单混包、导出快照，以及在「关于」中凭令牌连接本机 `pcb-doctor serve` 回环服务以调用完整 9 类规则与 `pre-order` 核验（默认未连桥接或仅用离线子集时始终返回 `orderVerified=false`；详情见 [扩展说明](easyeda-extension/README.md)）。
+在源码根目录运行 `python3 -B easyeda-extension/build_eext.py --out /tmp/pcb-doctor-ext-0.7.1.eext`，通过嘉立创 EDA 专业版扩展管理器导入。扩展支持快速体检、核对发单混包、导出快照，以及在「关于」中凭令牌连接本机 `pcb-doctor serve` 回环服务以调用完整 9 类规则与 `pre-order` 核验（默认未连桥接或仅用离线子集时始终返回 `orderVerified=false`；详情见 [扩展说明](easyeda-extension/README.md)）。
 
 [SKILL.md](SKILL.md) 提供接入约定。MCP 共 11 个工具，其中 10 个只读，另外一个仅独占新建 HTML 报告。源码方式可使用以下配置，安装 wheel 后也可直接执行 `pcb-doctor-mcp`。
 
@@ -163,9 +163,9 @@ python3 -B scripts/demo_mcp_client.py
 
 | 子命令 | 作用 | 退出码约定 |
 | --- | --- | --- |
-| `pre-order` | `--require-full` 要求设计、PCB、BOM、CPL 与 Gerber 全部通过。可用 `--compare-variant`、`--intent`、`--reference-cpl` 和 `--html-out` 添加变体、意图、位置基准与报告 | `0` pass / `1` fail / `2` unknown |
+| `pre-order` | `--require-full` 要求设计、PCB、BOM、CPL 与 Gerber 全部通过。可用 `--compare-variant`、`--intent`（含 `railVoltages` / `externalPullups`）、`--reference-cpl` 和 `--html-out` 添加变体、意图、位置基准与报告 | `0` pass / `1` fail / `2` unknown |
 | `firmware-easyeda` | **零依赖嘉立创原生跨层核验**：核验 `.enet` 2.0.0（+ 可选 `.eprj3`）与固件外设清单的 I²C/SPI 引脚、并联上拉、硬件地址绑带与协议模式 | `0` pass / `1` fail / `2` unknown |
-| `audit` | 多规则审查（USB-C CC、电源去耦与耐压、I²C 并联上拉、晶振负载、MCU 复位、LED 限流、BOM 一致性、变体差集） | `0` pass / `1` fail / `2` unknown |
+| `audit` | 多规则审查（USB-C CC 与严格 5 V `VBUS` 推断、电源去耦与耐压、I²C 并联上拉与跨板连接器外部上拉、晶振负载、MCU 复位、LED 限流、`R_*`/`C_*`/`F_*`/`FB_*` 功能位号、BOM 一致性、变体差集） | `0` pass / `1` fail / `2` unknown |
 | `plan` / `fix` / `diff` | 生成前置条件修复计划 → 默认 `--dry-run` 预览 / `--approve` 隔离副本修补 `.evar`（可选 `--verify` 调 EDA 重采）→ 确定性前后差分 | `0` 成功 / `1` fail / `2` unknown 或 rejected |
 | `pcb-sync` | 离线解析 `.epcb2` 增量日志，核验器件缺失、器件与封装 UUID、图元 ID 和焊盘网络（识别 0 焊盘工艺标记） | `0` pass / `1` fail / `2` unknown |
 | `pack-check` / `pack-fix` | 贴片坐标 CPL（UTF-16LE TAB / UTF-8 CSV）× 有效 BOM × PCB 中心、旋转与顶底层核验，及隔离清洗 DNP 泄漏 | `0` pass / `1` fail / `2` unknown 或 rejected |
@@ -201,8 +201,8 @@ python3 -B -m pcb_doctor report "$work/fix.json" --out "$work/closed-loop.html"
 为验证同一「证据优先、绝不凭猜测放行」的门禁思路能否下探到**编译后的真实机器码**，我们在开源 **Seeed XIAO nRF52840 Sense v1.1 + Zephyr 4.2.0** 上实现了 `firmware-check`（需安装可选依赖 `pip install '.[firmware]'`）：直接从最终 `zephyr.dts`、`zephyr.elf`（符号表 + DWARF 结构体偏移）与 58,816 字节原始 `zephyr.bin` 定位仅差 2 个字节的 TWIM 引脚表与驱动 I²C 地址，再沿封装球位追到板级焊盘与发单 BOM。
 
 - 该外部样例硬件文件取自 Seeed 官方 KiCad v1.1 工程（详见 [examples/xiao-sense/README.md](examples/xiao-sense/README.md) 中对本机导入测试边界的说明）。
-- 为便于评委一键复现全部 5 组真实判例，已将对应编译产物与板级复现包 `xiao-sense-firmware-review-bundle.tar.gz` 随 [GitHub Release v0.7.0](https://github.com/lsaac1208/pcb-doctor/releases/tag/v0.7.0) 一起发布（SHA-256 校验与 5 组输出见 [XIAO 复现公开证据](docs/evidence/xiao-sense-replay-summary.md)），解压后执行 `python3 examples/xiao-sense/replay.py <解压目录>` 即可重放。
-- 完整的公开验证结果与可复现构建物清单见 [v0.7.0 公开核验汇总](docs/evidence/v0.7.0-verification-summary.md)。
+- 为便于评委一键复现全部 5 组真实判例，已将对应编译产物与板级复现包 `xiao-sense-firmware-review-bundle.tar.gz` 随 [GitHub Release v0.7.1](https://github.com/lsaac1208/pcb-doctor/releases/tag/v0.7.1) 一起发布（SHA-256 校验与 5 组输出见 [XIAO 复现公开证据](docs/evidence/xiao-sense-replay-summary.md)），解压后执行 `python3 examples/xiao-sense/replay.py <解压目录>` 即可重放。
+- 完整的公开验证结果与可复现构建物清单见 [v0.7.1 公开核验汇总](docs/evidence/v0.7.1-verification-summary.md)。
 
 ---
 
@@ -213,8 +213,9 @@ python3 -B -m pcb_doctor report "$work/fix.json" --out "$work/closed-loop.html"
 
 | 文档 | 内容 |
 | --- | --- |
-| [v0.7.0 核验说明](docs/verification-0.7.0.md) | 完整测试环境、发单检查范围与版本回归 |
-| [v0.7.0 公开核验汇总](docs/evidence/v0.7.0-verification-summary.md) | 跨 Python 版本实测、构建物 SHA-256 与演示输出 |
+| [更新日志](CHANGELOG.md) | 从 v0.5.0 至 v0.7.1 的各版本核心变更与发布说明 |
+| [v0.7.1 核验说明](docs/verification-0.7.1.md) | 完整测试环境、发单检查范围与版本回归 |
+| [v0.7.1 公开核验汇总](docs/evidence/v0.7.1-verification-summary.md) | 跨 Python 版本实测、构建物 SHA-256 与演示输出 |
 | [外部 28 板公开基准](docs/evidence/external-boards-benchmark.md) | 9 个开源仓库 28 块 `.eprj3`/`.epcb2` 离线审计实测 |
 | [SKILL.md](SKILL.md) | AI Agent 接入与 11 工具 MCP 参数规范 |
 | [easyeda-extension/README.md](easyeda-extension/README.md) | 嘉立创原生 `.eext` 扩展工程与构建说明 |

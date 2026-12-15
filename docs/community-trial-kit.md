@@ -1,6 +1,6 @@
 # PCB Doctor 外部试用招募与大众评审预演
 
-> 本文保留早期试跑的命令输出、版本号和计数。使用 v0.7.0 时，请按[当前核验说明](verification-0.7.0.md)重跑并记录本机结果。
+> 本文保留早期试跑的命令输出、版本号和计数。使用 v0.7.1 时，请按[当前核验说明](verification-0.7.1.md)重跑并记录本机结果。
 
 给 G5.1 用：邀请不看源码的硬件工程师，按 10 分钟任务卡跑完无 EDA 的任务 1 和任务 2，并把退出码留在 GitHub Issue 里。话题用 `#嘉立创EDA AI生态热身赛`。
 
@@ -178,7 +178,7 @@ python3 -B scripts/demo_mcp_client.py --framing content-length --json >/tmp/pcb-
 echo "demo-json exit=$?"
 ```
 
-本次两条退出码都是 `0`。文本模式会打印 11 个工具（含 `pcb_doctor_firmware_easyeda` 与 `pcb_doctor_firmware_check`）、`J1.B5 → R2`、PCB 网络漂移（原理图 `GND`，PCB `CC2`）和贴片坐标 `DNP 泄漏 R2`。三道门禁的状态都是 `fail`，健康度是 `75`、`75`、`50`。这是门禁结论，不是客户端崩溃。`initialize` 行是 `服务 pcb-doctor 0.7.0`。
+本次两条退出码都是 `0`。文本模式会打印 11 个工具（含 `pcb_doctor_firmware_easyeda` 与 `pcb_doctor_firmware_check`）、`J1.B5 → R2`、PCB 网络漂移（原理图 `GND`，PCB `CC2`）和贴片坐标 `DNP 泄漏 R2`。三道门禁的状态都是 `fail`，健康度是 `75`、`75`、`50`。这是门禁结论，不是客户端崩溃。`initialize` 行在当前版为 `服务 pcb-doctor 0.7.1`（早期试跑快照为 `0.7.0`）。
 
 任务 3（`collect` 与 `fix --approve --verify`）本次没有跑。本机有没有开着嘉立创 EDA、退出码是不是 `0`，都不要根据任务 1 和 2 来推测。未安装客户端的试用者按任务卡跳过即可。
 

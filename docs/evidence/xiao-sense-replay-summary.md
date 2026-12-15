@@ -4,7 +4,7 @@
 
 ## 1. 归档校验信息
 
-- Release 下载页面：<https://github.com/lsaac1208/pcb-doctor/releases/tag/v0.7.0>
+- Release 下载页面：<https://github.com/lsaac1208/pcb-doctor/releases/tag/v0.7.1>
 - 文件名：`xiao-sense-firmware-review-bundle.tar.gz`
 - SHA-256：`e6eae9709ad8a8558861ad6ad3eae3873aa726cf291158abf24080dcffc5e964`
 

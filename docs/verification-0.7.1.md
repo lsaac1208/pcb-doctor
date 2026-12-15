@@ -1,4 +1,4 @@
-# PCB Doctor v0.7.0 核验范围与复现
+# PCB Doctor v0.7.1 核验范围与复现
 
 ## 发单准入条件
 
@@ -8,12 +8,12 @@
 | --- | --- | --- |
 | 原理图与 PCB | 对应装配器件的 Device、Unique ID、封装 UUID，以及双向联网引脚集合 | 空机械焊盘与有网焊盘分开处理。自动生成的网名不同时可能需要人工确认。 |
 | 目标变体与发单 BOM | 位号、数量、Value、Footprint、Manufacturer Part、Supplier Part | 不比对厂商显示名和备注。依据 PCB 单独识别零焊盘工艺标记，仍须人工确认工厂能否接受该行。 |
-| CPL 与 PCB | 位号、中心、角度、顶底层 | 已验证的嘉立创原生坐标按 mil 换算，逐轴容差 0.001 mm，角度容差 0.5°。不能确认坐标系时不自动对齐。 |
+| CPL 与 PCB | 位号、中心、角度、顶底层 | 已验证的嘉立创原生坐标按 mil 换算，`BOTTOM` 底层器件执行局部 Y 轴镜像（`y = -y`）后按 `+angle` 旋转，逐轴容差 0.001 mm，角度容差 0.5°。不能确认坐标系时不自动对齐。 |
 | Gerber 与 PCB | 文件结构、启用内铜序列、飞针器件位置、引脚与网络、外层铜 D03 闪光中心 | 仅适用于受支持的原生输出。缺少唯一飞针表时整单不能通过。通孔重复记录按引脚、中心与板面去重。 |
-| 板框与钻孔 | 支持原生闭合直线多边形、未旋转的矩形及圆角矩形、相同图元形式的开槽。按孔位对照普通贯通过孔及飞针表中的器件通孔与 G85 长槽 | 只读原生公制绝对坐标。检查中心、刀径和总槽长，尺寸容差 0.001 mm。未覆盖非金属化孔、长槽方向、盲埋孔、任意曲线及所有 Excellon 方言。 |
+| 板框与钻孔 | 支持原生闭合多边形（直线 `L` 与圆弧 `ARC` 混合段，含弧段中点采样与零长/零半径过滤）、未旋转矩形、圆角矩形、栅格感知的全圆角 `"R"` 长槽及相同图元开槽。按孔位对照普通贯通过孔及飞针表中的器件通孔与 G85 长槽 | 只读原生公制绝对坐标。检查中心、刀径和总槽长，尺寸容差 0.001 mm。未覆盖非金属化孔、长槽方向、盲埋孔、任意曲线及所有 Excellon 方言。 |
 | 固件与设计 | 另行执行 `firmware-easyeda`。检查清单中声明的器件、装配、接线、总线和地址等 | `pre-order` 未核验固件。未知外接模块、缺地址证据或混用片选时不能推定驱动正确。 |
 
-`orderTrace.classification` 只表示给定候选中与 BOM 和 CPL 装配内容相符的情况。即使 `target`，Gerber 或位置错版仍会拦截。`mixed` 为确认冲突，`ambiguous` 为无法区分。健康分按失败项与缺证项扣减，不能解释成制板成功概率。
+`orderTrace.classification` 只表示给定候选中与 BOM 和 CPL 装配内容相符的情况。即使 `target`，Gerber 或位置错版仍会拦截。`mixed` 为确认冲突，`ambiguous` 为无法区分。健康分按失败项与缺证项扣减，不能解释成制板成功概率。`order-intent/v1` 支持 `mustFit`、`mustOmit`、`requiredChecks` 以及 `railVoltages`（轨压声明）、`externalPullups`（跨板连接器外部上拉声明，拒绝 IC 封装与重复引脚冒充）；电源去耦检查另支持 `R_*`/`C_*`/`F_*`/`FB_*` 功能型位号，以及仅限安全单口被动受电的 USB-C 5 V `VBUS` 保守推断（声明轨压后缺少耐压属性仍判 `unknown`）。
 
 ## 可复验的结果
 
@@ -65,12 +65,12 @@ python3 -B -m unittest discover -s tests -v
 ```sh
 work=$(mktemp -d)
 python3 -m build --outdir "$work"
-python3 -B easyeda-extension/build_eext.py --out "$work/pcb-doctor-ext-0.7.0.eext"
-tar -xzf "$work/pcb_doctor-0.7.0.tar.gz" -C "$work"
-(cd "$work/pcb_doctor-0.7.0" && python3 -B -m unittest discover -s tests -v)
+python3 -B easyeda-extension/build_eext.py --out "$work/pcb-doctor-ext-0.7.1.eext"
+tar -xzf "$work/pcb_doctor-0.7.1.tar.gz" -C "$work"
+(cd "$work/pcb_doctor-0.7.1" && python3 -B -m unittest discover -s tests -v)
 python3 -m venv "$work/installed"
 "$work/installed/bin/python" -m pip install --no-index --no-deps "$work"/*.whl
-(cd "$work" && installed/bin/pcb-doctor audit pcb_doctor-0.7.0/examples/demo-board/basis.json)
+(cd "$work" && installed/bin/pcb-doctor audit pcb_doctor-0.7.1/examples/demo-board/basis.json)
 ```
 
 [CI 配置](../.github/workflows/ci.yml) 要求 Linux Python 3.12 将源码包解压后运行的测试与仓库发现数量比对，并检查零跳过。wheel 仅包含运行时代码和取证脚本。源码包另含测试、示例、扩展工程、Skill 与文档。

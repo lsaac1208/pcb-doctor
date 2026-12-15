@@ -1,6 +1,6 @@
 # 外部公开 `.eprj3` 工程试跑记录（G5.3 实机全链路）
 
-> 这是早期版本的历史记录，保留当时的输入和结论。本版的发单检查、SPI 识别和工艺标记判定见 [v0.7.0 核验说明](verification-0.7.0.md)，28 板外部基准见 [external-boards-benchmark.md](evidence/external-boards-benchmark.md)。
+> 这是早期版本的历史记录，保留当时的输入和结论。本版的发单检查、SPI 识别和工艺标记判定见 [v0.7.1 核验说明](verification-0.7.1.md)，28 板外部基准见 [external-boards-benchmark.md](evidence/external-boards-benchmark.md)。
 
 本记录面向验收表 **G5** 的外部工程试跑要求：选取**非本仓库作者绘制**的公开嘉立创 EDA `.eprj3` 工程，如实记录离线 `.epcb2` 解析以及本机嘉立创 EDA 专业版 `4.1.105` **实机全链路（`collect → audit → pcb-sync → 实机 CPL 导出 → pack-check → report`）** 的真实结果与边界（不伪造通过）。
 
