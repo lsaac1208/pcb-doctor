@@ -15,8 +15,8 @@ _TRUSTED_IDENTITY_FIELDS = ("Manufacturer Part", "LCSC Part Name", "DeviceName")
 _FALLBACK_IDENTITY_FIELDS = ("Name", "Value")
 _RESET_FIELDS = (*_TRUSTED_IDENTITY_FIELDS, *_FALLBACK_IDENTITY_FIELDS)
 
-_BEAD_REF = re.compile(r"FB\d+[A-Z0-9]*", re.IGNORECASE)
-_FUSE_REF = re.compile(r"F\d+[A-Z0-9]*", re.IGNORECASE)
+_BEAD_REF = re.compile(r"(?:FB\d+[A-Z0-9]*|FB_[A-Z0-9_]+)", re.IGNORECASE)
+_FUSE_REF = re.compile(r"(?:F\d+[A-Z0-9]*|F_[A-Z0-9_]+)", re.IGNORECASE)
 _BEAD_TEXT = re.compile(r"(?<![A-Z0-9])BLM[0-9A-Z-]*", re.IGNORECASE)
 _PTC_TEXT = re.compile(
     r"(?<![A-Z0-9])(?:MF-MSMF|JK-SMD|PTC)",

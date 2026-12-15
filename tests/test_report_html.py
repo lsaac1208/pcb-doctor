@@ -683,6 +683,37 @@ class ReportHtmlTests(unittest.TestCase):
         self.assertIn("10k &amp; 5%", page)
         self.assertIn("R9&lt;0&gt;", page)
 
+    def test_power_and_external_pullup_contract_labels(self):
+        requirements = [
+            {"requirement": "railVoltages", "key": "MAIN_IN", "status": "unknown", "reason": "轨压冲突"},
+            {"requirement": "externalPullups", "key": "SDA", "status": "pass", "reason": "J2 已装配"},
+        ]
+        report = {
+            "status": "unknown",
+            "intent": {"name": "外接底板", "status": "unknown", "requirements": requirements},
+            "checks": [{
+                "id": "ORDER-INTENT",
+                "ruleId": "R-ORDER-INTENT",
+                "status": "unknown",
+                "severity": "critical",
+                "evidence": {
+                    "requirements": requirements,
+                    "railVoltages": {"MAIN_IN": "12V"},
+                    "externalPullups": {"SDA": {"connector": "J2", "rail": "3V3"}},
+                    "voltageSource": "order-intent-conflict",
+                    "externalPullup": {"connector": "<J2>", "connectorFitted": True},
+                },
+            }],
+        }
+        page = render_html_report(report)
+        self.assert_balanced(page)
+        self.assert_offline(page)
+        for label in ("自定义轨压", "跨板外部上拉", "轨压判定依据", "跨板连接器核验"):
+            self.assertIn(f'<th scope="row">{label}</th>', page)
+        self.assertIn("自定义轨压 · MAIN_IN · unknown · 轨压冲突", page)
+        self.assertIn("跨板外部上拉 · SDA · pass · J2 已装配", page)
+        self.assertIn("&lt;J2&gt;", page)
+
     def test_root_cause_dedup_partial_score_and_release_gate(self):
         page = render_html_report({
             "status": "fail",

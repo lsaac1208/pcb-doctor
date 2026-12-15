@@ -44,6 +44,8 @@ EVIDENCE_FIELDS = (
     ("minimumVoltage", "耐压筛查阈值 (V)"),
     ("ratedVoltage", "电容额定电压 (V)"),
     ("ratings", "器件耐压属性"),
+    ("declaredVoltage", "声明轨压 (V)"),
+    ("voltageSource", "轨压判定依据"),
     ("omittedRefs", "声明不装配位号"),
     ("missingFromEffective", "目标 BOM 缺失"),
     ("addedToEffective", "目标 BOM 新增"),
@@ -81,6 +83,7 @@ EVIDENCE_FIELDS = (
     ("member", "归档成员"),
     ("pullups", "候选上拉电阻"),
     ("installedPullups", "已装配上拉电阻"),
+    ("externalPullup", "跨板连接器核验"),
     ("loadCapacitors", "候选负载电容"),
     ("installedLoadCapacitors", "已装配负载电容"),
     ("resetCapacitors", "复位对地电容"),
@@ -90,6 +93,8 @@ EVIDENCE_FIELDS = (
     ("mustFit", "必须装配"),
     ("mustOmit", "必须不装配"),
     ("requiredChecks", "必过门禁"),
+    ("railVoltages", "自定义轨压"),
+    ("externalPullups", "跨板外部上拉"),
     ("firmwareAddress", "固件地址"),
     ("hardwareAddress", "硬件地址"),
     ("strapPins", "地址绑定位"),
@@ -110,6 +115,10 @@ INTENT_LABELS = {
     "mustFit": "必须装配",
     "mustOmit": "必须不装配",
     "requiredChecks": "必过门禁",
+    "railVoltages": "自定义轨压",
+    "externalPullups": "跨板外部上拉",
+    "voltageSource": "轨压判定依据",
+    "externalPullup": "跨板连接器核验",
 }
 
 __all__ = ["render_html_report"]

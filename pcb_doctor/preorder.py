@@ -281,7 +281,9 @@ def run_preorder(evidence, *, project_path=None, cpl_path=None, gerber_path=None
         raise EvidenceError("变体对照需要实际发单 BOM 与实际贴片坐标。")
     if reference_cpl is not None and cpl_path is None:
         raise EvidenceError("参考坐标需要与实际贴片坐标配对。")
-    audit_report = audit(evidence, connector=connector, ground=ground)
+    audit_report = audit(evidence, connector=connector, ground=ground,
+                         rail_voltages=intent.get("railVoltages") if intent else None,
+                         external_pullups=intent.get("externalPullups") if intent else None)
     add_stage("audit", audit_report)
     digest_state, digest_check = _source_digest(evidence, project_path)
 

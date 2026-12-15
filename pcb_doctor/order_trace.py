@@ -1,6 +1,8 @@
 """Replay one captured order against sibling variants of the same design."""
 
 import csv
+from decimal import Decimal, DecimalException
+import re
 
 from . import EvidenceError, bom_items
 from .diff import same_netlist
@@ -9,21 +11,87 @@ from .pack_check import check_parsed_pack
 from .rules import audit
 
 
+def parse_rail_voltage(value) -> Decimal:
+    """Read a positive nominal voltage in volts."""
+    if isinstance(value, str):
+        label = value.strip()
+        compact = re.fullmatch(r"(\d+)V(\d+)", label, re.IGNORECASE)
+        if compact:
+            value = f"{compact[1]}.{compact[2]}"
+        else:
+            match = re.fullmatch(r"(\d+(?:\.\d+)?)(?:\s*V)?", label, re.IGNORECASE)
+            value = match[1] if match else None
+    if isinstance(value, (int, float, str)) and not isinstance(value, bool):
+        try:
+            voltage = Decimal(str(value) if isinstance(value, float) else value)
+            if voltage.is_finite() and 0 < voltage <= 1000:
+                return voltage
+        except DecimalException:
+            pass
+    raise EvidenceError("轨压必须是大于 0 且不超过 1000 V 的有限数值。")
+
+
+def _nonempty_label(value):
+    return isinstance(value, str) and bool(value) and value == value.strip()
+
+
 def validate_intent(intent):
     if not isinstance(intent, dict) or intent.get("schema") != "pcb-doctor/order-intent/v1":
         raise EvidenceError("意图文件需要 pcb-doctor/order-intent/v1 格式。")
-    fields = {"mustFit", "mustOmit", "requiredChecks"}
-    if set(intent) - fields - {"schema", "name"} or not isinstance(intent.get("name"), str) or not intent["name"].strip():
+    list_fields = {"mustFit", "mustOmit", "requiredChecks"}
+    mapping_fields = {"railVoltages", "externalPullups"}
+    if (set(intent) - list_fields - mapping_fields - {"schema", "name"}
+            or not isinstance(intent.get("name"), str) or not intent["name"].strip()):
         raise EvidenceError("意图需要场景名称，且不能包含未知字段。")
-    for field in fields:
+    for field in list_fields:
         vals = intent.get(field, [])
-        if (not isinstance(vals, list) or any(not isinstance(v, str) or not v.strip() or v != v.strip() for v in vals)
-                or len(vals) != len(set(vals))):
+        if not isinstance(vals, list) or any(not _nonempty_label(v) for v in vals) or len(vals) != len(set(vals)):
             raise EvidenceError(f"意图字段 {field} 需要唯一且非空的字符串。")
-    if not any(intent.get(k) for k in fields):
+    for field in mapping_fields:
+        entries = intent.get(field, {})
+        if not isinstance(entries, dict) or any(not _nonempty_label(net) for net in entries):
+            raise EvidenceError(f"意图字段 {field} 需要以非空网络名为键的对象。")
+        for value in entries.values():
+            if field == "railVoltages":
+                parse_rail_voltage(value)
+            elif (not isinstance(value, dict) or set(value) != {"connector", "rail"}
+                  or any(not _nonempty_label(label) for label in value.values())):
+                raise EvidenceError("跨板外部上拉需要且仅允许非空的 connector 和 rail。")
+    if not any(intent.get(k) for k in list_fields | mapping_fields):
         raise EvidenceError("请至少声明一项装配或功能要求。")
     if set(intent.get("mustFit", [])) & set(intent.get("mustOmit", [])):
         raise EvidenceError("同一意图不能同时要求同一位号装配与不装配。")
+
+
+def _rail_requirement(net, checks):
+    matching = [check for check in checks if check["ruleId"] == "R-PWR-DECOUP"
+                and check["target"].get("net") == net]
+    voltage_checks = [check for check in matching if "-VOLTAGE-" in check["id"]]
+    for status in ("fail", "unknown"):
+        problem = next((check for check in voltage_checks if check["status"] == status), None)
+        if problem is not None:
+            return status, problem["message"]
+    if any(check["evidence"].get("voltageSource") == "order-intent" for check in matching):
+        return "pass", f"已将声明轨压应用到 {net} 的电源检查。"
+    return "unknown", f"当前快照没有可应用声明轨压的 {net} 电源检查。"
+
+
+def _pullup_requirement(net, spec, checks, fitted):
+    matching = [check for check in checks if check["ruleId"] == "R-I2C-PULLUP"
+                and check["target"].get("net") == net]
+    for status in ("fail", "unknown"):
+        problem = next((check for check in matching if check["status"] == status), None)
+        if problem is not None:
+            return status, problem["message"]
+    connector, rail = spec["connector"], spec["rail"]
+    if connector not in fitted:
+        return "fail", f"目标变体 BOM 缺少跨板连接器 {connector}。"
+    for check in matching:
+        evidence = check["evidence"].get("externalPullup", {})
+        if (evidence.get("connector") == connector and evidence.get("rail") == rail
+                and all(evidence.get(key) for key in ("connectorFitted", "carriesNet", "carriesRail"))):
+            return "pass", f"已核验 {connector} 的目标装配以及 {net} 和 {rail} 的连接。"
+    return "unknown", f"当前快照缺少 {net} 经 {connector} 的跨板上拉核验。"
 
 
 def evaluate_intent(intent, snapshot, design):
@@ -52,6 +120,13 @@ def evaluate_intent(intent, snapshot, design):
                     status = "pass" if present == (field == "mustFit") else "fail"
                     reason = f"目标变体 BOM {'包含' if present else '未包含'} {key}。"
             tests.append({"requirement": field, "key": key, "status": status, "reason": reason})
+    for net in intent.get("railVoltages", {}):
+        status, reason = ("unknown", evidence_error) if evidence_error else _rail_requirement(net, design["checks"])
+        tests.append({"requirement": "railVoltages", "key": net, "status": status, "reason": reason})
+    for net, spec in intent.get("externalPullups", {}).items():
+        status, reason = (("unknown", evidence_error) if evidence_error
+                          else _pullup_requirement(net, spec, design["checks"], fitted))
+        tests.append({"requirement": "externalPullups", "key": net, **spec, "status": status, "reason": reason})
     statuses = {t["status"] for t in tests}
     status = "unknown" if "unknown" in statuses else ("fail" if "fail" in statuses else "pass")
     return {"name": intent["name"], "scope": "design-snapshot", "status": status, "requirements": tests}
@@ -66,35 +141,39 @@ def evaluate_order_intent(design_intent, bom_payload, parsed_cpl, matched_intent
     cpl_lines = None
     if parsed_cpl and parsed_cpl["rows"] and not (parsed_cpl["duplicates"] or parsed_cpl["malformed"]):
         cpl_lines = {row["designator"]: row["line"] for row in parsed_cpl["rows"]}
-    matched_checks = {r["key"]: r for r in (matched_intent or {}).get("requirements", [])
-                      if r["requirement"] == "requiredChecks"}
+    matched_checks = {(r["requirement"], r["key"]): r for r in (matched_intent or {}).get("requirements", [])}
     tests = []
     for item in design_intent["requirements"]:
         kind, key = item["requirement"], item["key"]
-        if kind == "requiredChecks":
-            match = matched_checks.get(key)
+        match = matched_checks.get((kind, key))
+        if kind in ("requiredChecks", "railVoltages"):
             tests.append(dict(match) if match else dict(item, status="unknown",
                          reason="实际 BOM 与坐标尚未共同匹配到可核验此检查的快照。"))
             continue
-        if item["status"] == "unknown":
+        if kind != "externalPullups" and item["status"] == "unknown":
             tests.append(dict(item))
             continue
+        ref = item["connector"] if kind == "externalPullups" else key
+        expected_present = kind != "mustOmit"
         sources = {}
         for name, lines in (("bom", bom_lines), ("cpl", cpl_lines)):
             if lines is None:
                 sources[name] = {"status": "unknown"}
             else:
-                present = key in lines
-                sources[name] = {"status": "pass" if present == (kind == "mustFit") else "fail",
-                                 "present": present, "line": lines.get(key)}
+                present = ref in lines
+                sources[name] = {"status": "pass" if present == expected_present else "fail",
+                                 "present": present, "line": lines.get(ref)}
         statuses = {s["status"] for s in sources.values()}
         status = "fail" if "fail" in statuses else ("unknown" if "unknown" in statuses else "pass")
         summary = []
         for name, source in sources.items():
             label = "发单 BOM" if name == "bom" else "发单坐标"
             detail = "无法核验" if source["status"] == "unknown" else (
-                f"第 {source['line']} 行含 {key}" if source["present"] else f"缺少 {key}")
+                f"第 {source['line']} 行含 {ref}" if source["present"] else f"缺少 {ref}")
             summary.append(f"{label}{detail}")
+        if kind == "externalPullups" and status == "pass":
+            status = match["status"] if match else "unknown"
+            summary.append(match["reason"] if match else "实际 BOM 与坐标尚未共同匹配到可核验此检查的快照。")
         tests.append(dict(item, status=status, reason="；".join(summary), sources=sources))
     statuses = {t["status"] for t in tests}
     status = "fail" if "fail" in statuses else ("unknown" if "unknown" in statuses else "pass")
@@ -159,7 +238,10 @@ def trace_order(target, alternatives, *, bom_payload, parsed_cpl, target_design,
         return dict(result, message=str(exc))
 
     for index, snapshot in enumerate([target, *alternatives]):
-        design = target_design if index == 0 else audit(snapshot, connector=connector, ground=ground)
+        design = target_design if index == 0 else audit(
+            snapshot, connector=connector, ground=ground,
+            rail_voltages=intent.get("railVoltages") if intent else None,
+            external_pullups=intent.get("externalPullups") if intent else None)
         bom = target_bom if index == 0 else check_order_bom(snapshot, bom_payload, pcb_data=pcb_data)
         cpl = check_parsed_pack(snapshot, parsed_cpl, "", pcb_data=pcb_data, population_only=True)
         row = _row(snapshot, design, bom, cpl)

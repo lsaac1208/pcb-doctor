@@ -272,7 +272,28 @@ def _spi_muxes(components, effective, terminals, connections, rails, ground):
                     yield ref, signals, nets, peer
 
 
-def _i2c_checks(components, basis, effective, omissions, terminals, connections, rails, resistors, ground):
+def _external_pullup(net, spec, components, effective, connections, rails):
+    connector, rail = spec["connector"], spec["rail"]
+    fitted = connector in components and connector in effective
+    carries_net = any(ref == connector for ref, _ in connections.get(net, ()))
+    carries_rail = rail in rails and any(ref == connector for ref, _ in connections.get(rail, ()))
+    evidence = {"connector": connector, "rail": rail, "connectorFitted": fitted,
+                "carriesNet": carries_net, "carriesRail": carries_rail}
+    problems = []
+    if not fitted:
+        problems.append("网表或目标 BOM 无法确认连接器装配")
+    if not carries_net:
+        problems.append(f"没有连接总线 {net}")
+    if not carries_rail:
+        problems.append(f"没有连接已识别的供电轨 {rail}")
+    if problems:
+        return "fail", f"{net} 的跨板连接器 {connector} 未通过核验：{'；'.join(problems)}。", evidence
+    return ("pass", f"{net} 经已装配板间连接器 {connector} 外接上拉至 {rail}"
+            "（已核验连接器装配及总线/供电轨贯通，跨板阻值需联合主板复核）。", evidence)
+
+
+def _i2c_checks(components, basis, effective, omissions, terminals, connections, rails, resistors, ground,
+                external_pullups=None):
     multiplexed = set()
     for ref, signals, nets, peer in _spi_muxes(components, effective, terminals, connections, rails, ground):
         multiplexed.update((ref, signals[role]["number"]) for role in ("SCK", "MOSI"))
@@ -306,6 +327,17 @@ def _i2c_checks(components, basis, effective, omissions, terminals, connections,
         if not bus_pins:
             continue
         ref, pin = bus_pins[0]
+        external = (external_pullups or {}).get(net)
+        if external is not None:
+            ground_links, _ = _without_protection(resistors.get(frozenset((net, ground)), ()), components)
+            short = next((part for part in ground_links if part in effective
+                          and resolve_resistor_ohms(effective[part], components[part]["props"])[0] == 0), None)
+            if short:
+                yield _finding("R-I2C-PULLUP", ref, pin, f"{net} I²C 总线短接", "fail",
+                               f"{short} 将 {net} 直接短接到地网络 {ground}。",
+                               evidence={"bridgeResistor": short},
+                               hint="移除总线至地网络的短接，再核对上拉路径。")
+                continue
         candidates = _pullups(resistors, net, rails)
         candidates, protection = _without_protection(candidates, components)
         fitted_protection = [part for part in protection if part in effective]
@@ -374,6 +406,14 @@ def _i2c_checks(components, basis, effective, omissions, terminals, connections,
         if fitted_protection:
             evidence["seriesProtection"] = fitted_protection
         _add_resistor_sources(evidence, selected, resolved, components)
+        if external is not None and (status == "pass" or not candidates):
+            external_status, external_message, external_evidence = _external_pullup(
+                net, external, components, effective, connections, rails)
+            evidence["externalPullup"] = external_evidence
+            if not candidates or external_status == "fail":
+                status, message = external_status, external_message
+                severity = "info" if status == "pass" else "critical"
+                hint = "" if status == "pass" else "核对跨板连接器的目标装配、总线与供电轨连接。"
         if status == "unknown":
             hint += RESISTANCE_HINT
         known = match_known_i2c(components[ref]["props"].get("Manufacturer Part"))
@@ -663,7 +703,7 @@ def _led_checks(components, basis, effective, omissions, terminals, rails, resis
                        severity=severity, evidence=evidence, hint=hint, restore=restore)
 
 
-def extended_checks(components, basis, effective, omissions, ground="GND"):
+def extended_checks(components, basis, effective, omissions, ground="GND", *, external_pullups=None):
     """Return findings for the extension topologies present in assembly evidence."""
     terminals = {ref: pins(component) for ref, component in components.items()}
     connections = {}
@@ -690,7 +730,8 @@ def extended_checks(components, basis, effective, omissions, ground="GND"):
     resistors = _two_pin_parts(components, "R", "F", "FB")
     capacitors = between(components, "C")
     return [
-        *_i2c_checks(components, basis, effective, omissions, terminals, connections, rails, resistors, ground),
+        *_i2c_checks(components, basis, effective, omissions, terminals, connections, rails, resistors, ground,
+                     external_pullups=external_pullups),
         *_crystal_checks(components, basis, effective, omissions, terminals, capacitors, ground),
         *_reset_checks(components, basis, effective, omissions, terminals, connections, rails, resistors, capacitors,
                        ground),

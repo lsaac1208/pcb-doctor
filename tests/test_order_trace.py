@@ -1,5 +1,6 @@
 import copy
 import csv
+from decimal import Decimal
 import io
 import json
 from pathlib import Path
@@ -8,7 +9,9 @@ import sys
 import tempfile
 import unittest
 
+from pcb_doctor import EvidenceError
 from pcb_doctor.mcp_server import handle_message
+from pcb_doctor.order_trace import parse_rail_voltage, validate_intent
 from pcb_doctor.preorder import run_preorder
 from pcb_doctor.report_html import render_html_report
 
@@ -122,6 +125,92 @@ class OrderTraceTests(unittest.TestCase):
         self.assertFalse(report["repairPlan"]["applicable"])
         intent["requiredChecks"] = ["unknown-check"]
         self.assertEqual(run_preorder(snapshot("basis"), intent=intent)["status"], "unknown")
+
+    def test_intent_voltage_formats_and_invalid_contracts(self):
+        for value, expected in (("5V", "5"), ("3.3V", "3.3"), ("3V3", "3.3"), ("5 V", "5"),
+                                ("12V", "12"), ("24V", "24"), (1000, "1000"), (2.5, "2.5")):
+            with self.subTest(value=value):
+                self.assertEqual(parse_rail_voltage(value), Decimal(expected))
+        for value in (0, -1, 1001, True, None, float("nan"), float("inf"), "NaN", "Inf", "over 5 V",
+                      "5 VDC", "5 V / 12 V", "1000V1", "-12V"):
+            with self.subTest(value=value), self.assertRaises(EvidenceError):
+                parse_rail_voltage(value)
+        base = {"schema": "pcb-doctor/order-intent/v1", "name": "场景"}
+        for fields in (
+            {}, {"railVoltages": {}, "externalPullups": {}}, {"railVoltages": []},
+            {"railVoltages": {" VBUS": 5}}, {"railVoltages": {None: 5}}, {"railVoltages": {"VBUS": True}},
+            {"externalPullups": None}, {"externalPullups": {"": {"connector": "J1", "rail": "5V"}}},
+            {"externalPullups": {"SDA": {"connector": " J1", "rail": "5V"}}},
+            {"externalPullups": {"SDA": {"connector": "J1", "rail": " "}}},
+            {"externalPullups": {"SDA": {"connector": "J1"}}},
+            {"externalPullups": {"SDA": {"connector": "J1", "rail": "5V", "ohms": 4700}}},
+        ):
+            with self.subTest(fields=fields), self.assertRaises(EvidenceError):
+                validate_intent(dict(base, **fields))
+        validate_intent(dict(base, railVoltages={"VBUS": "5 V"}))
+        validate_intent(dict(base, externalPullups={"SDA": {"connector": "J1", "rail": "5V"}}))
+
+    def test_voltage_intent_applies_to_audit_and_requires_matching_shipment(self):
+        target = snapshot("basis")
+        for part in target["netlist"]["components"].values():
+            for pin in part["pinInfoMap"].values():
+                if pin["net"] == "VBUS_5V":
+                    pin["net"] = "BOARD_INPUT"
+        base = {"schema": "pcb-doctor/order-intent/v1", "name": "外部电源", "mustFit": ["J1"]}
+        for value, status in (("12V", "pass"), ("24V", "fail"), ("16.6666666666666666666666666667V", "fail")):
+            with self.subTest(value=value):
+                intent = dict(base, railVoltages={"BOARD_INPUT": value})
+                report = run_preorder(target, intent=intent, bom_path=DEMO / "bom-basis.csv", cpl_path=CPL)
+                for scope in ("intent", "orderIntent"):
+                    population, voltage = report[scope]["requirements"]
+                    self.assertEqual((population["requirement"], population["key"]), ("mustFit", "J1"))
+                    self.assertEqual((voltage["requirement"], voltage["key"], voltage["status"]),
+                                     ("railVoltages", "BOARD_INPUT", status))
+                mismatch = run_preorder(target, intent=intent, bom_path=DEMO / "bom-r2-dnp.csv", cpl_path=CPL)
+                self.assertEqual(mismatch["orderIntent"]["requirements"][1]["status"], "unknown")
+
+        report = run_preorder(target, intent=dict(base, railVoltages={"3V3": "5V", "ABSENT": "5V"}))
+        conflict, missing = report["intent"]["requirements"][1:]
+        self.assertEqual((conflict["status"], missing["status"]), ("unknown", "unknown"))
+        self.assertIn("冲突", conflict["reason"])
+
+    def test_external_pullup_intent_uses_matched_variant_and_both_shipment_files(self):
+        target = snapshot("basis")
+        parts = {part["props"]["Designator"]: part for part in target["netlist"]["components"].values()}
+        next(pin for pin in parts["U1"]["pinInfoMap"].values() if pin["name"] == "NC").update(
+            name="SDA", net="BOARD_SDA")
+        next(pin for pin in parts["J2"]["pinInfoMap"].values() if pin["net"] == "CC1")["net"] = "BOARD_SDA"
+        alternative = copy.deepcopy(target)
+        alternative.update(variant={"value": "j2-dnp", "text": "J2 DNP"}, omittedRefs=["J2"],
+                           bomSource="easyeda-scratch-project",
+                           effectiveBom="\n".join(line for line in target["basisBom"].splitlines() if "\tJ2\t" not in line))
+        intent = {"schema": "pcb-doctor/order-intent/v1", "name": "底板上拉", "railVoltages": {"3V3": "3V3"},
+                  "externalPullups": {"BOARD_SDA": {"connector": "J2", "rail": "3V3"}}}
+        basis_bom = DEMO / "bom-basis.csv"
+        rep = run_preorder(target, intent=intent, bom_path=basis_bom, cpl_path=CPL, compare_variants=[alternative])
+        good, omitted = rep["orderTrace"]["candidates"]
+        self.assertEqual([row["status"] for row in good["intent"]["requirements"]], ["pass", "pass"])
+        self.assertEqual([row["status"] for row in omitted["intent"]["requirements"]], ["pass", "fail"])
+        self.assertEqual([row["status"] for row in rep["orderIntent"]["requirements"]], ["pass", "pass"])
+        with tempfile.TemporaryDirectory() as tmp:
+            cpl = Path(tmp) / "dnp.csv"
+            lines = CPL.read_bytes().decode("utf-16").splitlines(keepends=True)
+            cpl.write_bytes("".join(line for line in lines if not line.startswith('"J2"')).encode("utf-16"))
+            bom = Path(tmp) / "dnp-bom.csv"
+            bom.write_text(alternative["effectiveBom"], encoding="utf-8")
+            for sent_bom, sent_cpl, presence, classification in (
+                (bom, CPL, (False, True), "mixed"),
+                (basis_bom, cpl, (True, False), "mixed"),
+                (bom, cpl, (False, False), "other-variant"),
+            ):
+                with self.subTest(presence=presence):
+                    rep = run_preorder(target, intent=intent, bom_path=sent_bom, cpl_path=sent_cpl,
+                                       compare_variants=[alternative])
+                    self.assertEqual(rep["orderTrace"]["classification"], classification)
+                    voltage, pullup = rep["orderIntent"]["requirements"]
+                    self.assertEqual(voltage["status"], "pass" if classification == "other-variant" else "unknown")
+                    self.assertEqual(pullup["status"], "fail")
+                    self.assertEqual(tuple(pullup["sources"][key]["present"] for key in ("bom", "cpl")), presence)
 
     def test_cli_and_mcp_replay_the_same_bytes(self):
         with tempfile.TemporaryDirectory() as tmp:

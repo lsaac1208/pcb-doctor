@@ -16,7 +16,7 @@ from unittest.mock import patch
 from pcb_doctor import bom_items, parse_ohms, read_ohms, resolve_resistor_ohms
 from pcb_doctor.diff import compare
 from pcb_doctor.repair import fix, project_digest
-from pcb_doctor.rules import audit
+from pcb_doctor.rules import audit, between
 from scripts import pcb_doctor as cli
 
 
@@ -290,13 +290,93 @@ class AuditTests(unittest.TestCase):
     def test_unmatched_connector_and_voltage_without_nominal(self):
         data = load(POWER / "healthy.json")
         self.assertTrue(findings(audit(data, "J42"), "R-USBC-CC", "unknown"))
-        for part in components(data).values():
+        for net in ("UNNAMED_INPUT", "VBUS"):
+            with self.subTest(net=net):
+                renamed = copy.deepcopy(data)
+                for part in components(renamed).values():
+                    for pin in part["pinInfoMap"].values():
+                        if pin["net"] == "5V":
+                            pin["net"] = net
+                rating, = findings(audit(renamed), "R-PWR-DECOUP", "unknown")
+                self.assertEqual(rating["target"]["designator"], "C1")
+                self.assertNotIn("voltageSource", rating["evidence"])
+
+    def test_functional_passive_designators_still_require_two_pins(self):
+        refs = ("R_CC1", "R_CC2", "R_LED1", "R_ESD1", "C_LIGHT", "C_LED1", "R1", "R2",
+                "F_USB", "FB_3V3", "RT1", "RV1", "R_FUSE1", "R_PTC_A", "R_BEAD", "R_NTC",
+                "R_THERM9", "R_VARISTOR_2", "R_TVS", "C_FUSE", "C_PTC1", "C_BEAD_A",
+                "C_NTC", "C_VARISTOR2", "C_TVS_2", "R_MULTI")
+        template = components(load(USB / "basis.json"))["R1"]
+        parts = {ref: copy.deepcopy(template) for ref in refs}
+        parts["R1"]["props"]["Manufacturer Part"] = "BLM18"
+        parts["R2"]["props"]["Manufacturer Part"] = "PTC"
+        parts["R_MULTI"]["pinInfoMap"]["3"] = {"name": "3", "number": "3", "net": "CC1"}
+        nets = frozenset(("CC1", "GND"))
+        self.assertEqual(between(parts, "R"), {nets: ["R_CC1", "R_CC2", "R_LED1", "R_ESD1", "R1", "R2"]})
+        self.assertEqual(between(parts, "C"), {nets: ["C_LIGHT", "C_LED1"]})
+
+    def test_vbus_inference_requires_isolated_fitted_rd_and_no_hv_parts(self):
+        data = load(ROOT / "examples/demo-board/basis.json")
+        for ref, part in components(data).items():
             for pin in part["pinInfoMap"].values():
-                if pin["net"] == "5V":
-                    pin["net"] = "UNNAMED_INPUT"
-        report = audit(data)
-        rating, = findings(report, "R-PWR-DECOUP", "unknown")
-        self.assertEqual(rating["target"]["designator"], "C1")
+                if pin["net"] == "VBUS_5V":
+                    pin["net"] = "PORT-VBUS-IN"
+                if ref == "J2" and pin["net"] in {"CC1", "CC2"}:
+                    pin["net"] = ""
+        for old, new in (("R1", "R_CC1"), ("R2", "R_CC2"), ("C1", "C_LIGHT")):
+            components(data)[old]["props"]["Designator"] = new
+        data["basisBom"] = data["basisBom"].replace("R1,R2", "R_CC1,R_CC2").replace("C1,C3", "C_LIGHT,C3")
+        data["effectiveBom"] = data["basisBom"]
+
+        def rating(snapshot):
+            return next(check for check in audit(snapshot)["checks"] if check["id"].endswith("-VOLTAGE-C_LIGHT"))
+
+        for voltage, status in (("7.5V", "pass"), ("7.49V", "fail")):
+            components(data)["C_LIGHT"]["props"]["Voltage Rating"] = voltage
+            check = rating(data)
+            self.assertEqual((check["status"], check["evidence"]["voltageSource"],
+                              check["evidence"]["minimumVoltage"]), (status, "usb-c-5v-only-topology", 7.5))
+        self.assertTrue(all(c["status"] == "pass" for c in findings(audit(data), "R-USBC-CC")))
+        for case in ("extra CC", "same CC", "ungrounded", "DNP Rd", "DNP connector", "bad Rd",
+                     "PD part", "QC value", "non-U charger"):
+            with self.subTest(case=case):
+                bad = copy.deepcopy(data)
+                parts = components(bad)
+                if case == "extra CC":
+                    parts["J2"]["pinInfoMap"]["3"]["net"] = "CC1"
+                elif case == "same CC":
+                    next(pin for pin in parts["J1"]["pinInfoMap"].values() if pin["name"] == "CC2")["net"] = "CC1"
+                elif case == "ungrounded":
+                    for pin in parts["J1"]["pinInfoMap"].values():
+                        if pin["name"] == "GND":
+                            pin["net"] = "OTHER_GND"
+                elif case == "DNP Rd":
+                    bad["effectiveBom"] = bad["effectiveBom"].replace("2\t5.1kΩ\tR_CC1,R_CC2", "1\t5.1kΩ\tR_CC1")
+                    bad.update(omittedRefs=["R_CC2"], variant={"value": "dnp", "text": "DNP"})
+                elif case == "DNP connector":
+                    bad["effectiveBom"] = "\n".join(line for line in bad["effectiveBom"].splitlines()
+                                                     if "\tJ1\t" not in line)
+                    bad.update(omittedRefs=["J1"], variant={"value": "dnp", "text": "DNP"})
+                elif case == "bad Rd":
+                    bad["effectiveBom"] = bad["effectiveBom"].replace("5.1kΩ", "4.7kΩ")
+                    parts["R_CC1"]["props"]["Value"] = "4.7kΩ"
+                elif case == "PD part":
+                    parts["U1"]["props"]["LCSC Part Name"] = "FUSB302BMPX"
+                elif case == "QC value":
+                    parts["U1"]["props"]["Value"] = "fast charge QC3.0"
+                else:
+                    parts["J2"]["props"]["DeviceName"] = "CH224K"
+                check = rating(bad)
+                self.assertEqual(check["status"], "unknown")
+                self.assertNotIn("voltageSource", check["evidence"])
+
+    def test_voltage_contract_conflict_blocks_dnp_capacitor_repair(self):
+        data = load(POWER / "faulty.json")
+        check, = [item for item in findings(audit(data, rail_voltages={"3V3_MCU": "5V"}), "R-PWR-DECOUP", "unknown")
+                  if item["target"]["net"] == "3V3_MCU"]
+        self.assertEqual(check["evidence"]["voltageSource"], "order-intent-conflict")
+        self.assertEqual(check["message"], "声明轨压与网络名称标称电压冲突。")
+        self.assertFalse(audit(data, rail_voltages={"3V3_MCU": "5V"})["repairPlan"]["applicable"])
 
 
 class RepairTests(unittest.TestCase):

@@ -46,7 +46,7 @@ def ch340b(reset_net, **props):
     return component("U1", [(name, nets.get(name, "")) for name in pin_names], **props)
 
 
-def run_checks(*parts, dnp=(), omissions=None, drift=None, ground="GND"):
+def run_checks(*parts, dnp=(), omissions=None, drift=None, ground="GND", external_pullups=None):
     components = indexed_components({"components": dict(enumerate(parts))})
     basis = {ref: dict(bom_fields(part["props"]), **{"Manufacturer Part": part["props"].get("Manufacturer Part", "")})
              for ref, part in components.items()}
@@ -54,7 +54,8 @@ def run_checks(*parts, dnp=(), omissions=None, drift=None, ground="GND"):
         ref, changes = drift
         basis[ref].update(changes)
     effective = {ref: fields for ref, fields in basis.items() if ref not in dnp}
-    return extended_checks(components, basis, effective, set(dnp if omissions is None else omissions), ground)
+    return extended_checks(components, basis, effective, set(dnp if omissions is None else omissions), ground,
+                           external_pullups=external_pullups)
 
 
 class ExtendedChecksTests(unittest.TestCase):
@@ -231,6 +232,59 @@ class ExtendedChecksTests(unittest.TestCase):
         result, = run_checks(i2c_chip(), passive("R1", "BUS_DATA", "3V3", "4k7"),
                              passive("R2", "BUS_DATA", "3V3", "0R"))
         self.assert_verdict(result, I2C, "fail", "critical")
+
+    def test_i2c_external_pullup_checks_connector_population_and_both_nets(self):
+        contract = {"BUS_DATA": {"connector": "J1", "rail": "3V3"}}
+        for bus, rail, dnp, expected in (
+            ("BUS_DATA", "3V3", (), (True, True, True)),
+            ("BUS_DATA", "3V3", ("J1",), (False, True, True)),
+            ("OTHER_BUS", "3V3", (), (True, False, True)),
+            ("BUS_DATA", "4V", (), (True, True, False)),
+        ):
+            with self.subTest(bus=bus, rail=rail, dnp=dnp):
+                result, = run_checks(i2c_chip(), passive("J1", bus, rail, ""), dnp=dnp, external_pullups=contract)
+                status, severity = ("pass", "info") if all(expected) else ("fail", "critical")
+                self.assert_verdict(result, I2C, status, severity)
+                self.assertEqual(result["id"], "I2C-PULLUP-BUS_DATA")
+                self.assertIn("J1", result["message"])
+                self.assertEqual(result["evidence"]["externalPullup"], {
+                    **contract["BUS_DATA"], **dict(zip(("connectorFitted", "carriesNet", "carriesRail"), expected)),
+                })
+                self.assertEqual(bool(result["fixHint"]), status != "pass")
+        result, = run_checks(i2c_chip(), external_pullups=contract)
+        self.assert_verdict(result, I2C, "fail", "critical")
+        self.assertFalse(result["evidence"]["externalPullup"]["connectorFitted"])
+
+    def test_i2c_external_pullup_keeps_local_faults_and_functional_parts(self):
+        contract = {"BUS_DATA": {"connector": "J1", "rail": "3V3"}}
+        connector = passive("J1", "BUS_DATA", "3V3", "")
+        correct, = run_checks(i2c_chip(), connector, passive("R_SDA", "BUS_DATA", "3V3", "4k7"),
+                              external_pullups=contract)
+        self.assertEqual(correct["evidence"]["installedPullups"], ["R_SDA"])
+        self.assert_verdict(correct, I2C, "pass", "critical")
+        omitted, = run_checks(i2c_chip(), connector, passive("R_SDA", "BUS_DATA", "3V3", "4k7"),
+                              dnp=("J1",), external_pullups=contract)
+        self.assert_verdict(omitted, I2C, "fail", "critical")
+        self.assertFalse(omitted["evidence"]["externalPullup"]["connectorFitted"])
+        for ref, rail, value, props, dnp, severity in (
+            ("R_SDA", "3V3", "0R", {}, (), "critical"),
+            ("R_SDA", "GND", "0R", {}, (), "critical"),
+            ("R_SDA", "3V3", "47k", {}, (), "warning"),
+            ("R_SDA", "3V3", "4k7", {}, ("R_SDA",), "critical"),
+            ("F_USB", "3V3", "0R", {}, (), "warning"),
+            ("FB_3V3", "3V3", "0R", {}, (), "warning"),
+            ("R1", "3V3", "0R", {"Manufacturer Part": "BLM18"}, (), "warning"),
+            ("R1", "3V3", "0R", {"Manufacturer Part": "PTC"}, (), "warning"),
+        ):
+            with self.subTest(ref=ref, rail=rail, value=value, props=props, dnp=dnp):
+                result, = run_checks(i2c_chip(), connector, passive(ref, "BUS_DATA", rail, value, **props),
+                                     external_pullups=contract, dnp=dnp)
+                self.assert_verdict(result, I2C, "fail", severity, fixable=bool(dnp))
+                self.assertNotIn("externalPullup", result["evidence"])
+        result, = run_checks(i2c_chip(pin_name="SDA", net="GND"), connector,
+                             external_pullups={"GND": contract["BUS_DATA"]})
+        self.assert_verdict(result, I2C, "fail", "critical")
+        self.assertIn("直接短接", result["message"])
 
     def test_i2c_missing_variant_resistor_gates_repair(self):
         chip = i2c_chip()

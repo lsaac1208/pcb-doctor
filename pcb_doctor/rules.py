@@ -1,10 +1,11 @@
 """Deterministic checks against EasyEDA schematic and assembly evidence."""
 
 from collections import defaultdict, deque
-from decimal import Decimal
+from decimal import Decimal, localcontext
 import re
 
 from . import EvidenceError, RD_OHMS, SCHEMA, bom_items, parse_ohms, resolve_resistor_ohms
+from .chip_db import is_fuse_or_bead
 from .repair import build_plan
 
 
@@ -18,6 +19,16 @@ RULES = {
 POWER_PIN = re.compile(r"V_?(?:DD[A-Z0-9_]*|CC[A-Z0-9_]*|IN[0-9]*|BUS|BAT)|\+?\d+(?:V\d+|(?:\.\d+)?V)")
 GROUND_PIN = re.compile(r"(?:[ADP]?GND|VSS[A-Z0-9]*)(?:[0-9]+)?")
 VOLTAGE_FIELDS = ("Voltage-Supply(Max)", "Rated Voltage", "Voltage Rated", "Voltage Rating")
+USB_VBUS = re.compile(r"VBUS(?:[_-]?\d+)?", re.IGNORECASE)
+VBUS_NET = re.compile(r"(?:^|[_-])VBUS(?:$|[_-])", re.IGNORECASE)
+HIGH_VOLTAGE_USB = re.compile(
+    r"(?:^|[^A-Z0-9])(?:PD|USB[-_]?PD|FUSB\d*|TPS25\d*|TPS65\d*|"
+    r"CH224\w*|IP27\d*|STUSB\d*|SC88\d*|BQ25\d*|QC[23])", re.IGNORECASE
+)
+NON_PASSIVE = {
+    "R": re.compile(r"R_(?:FUSE|PTC|BEAD|NTC|THERM|VARISTOR|TVS)(?:_.*|\d*)"),
+    "C": re.compile(r"C_(?:FUSE|PTC|BEAD|NTC|VARISTOR|TVS)(?:_.*|\d*)"),
+}
 
 
 def finding(rule, identifier, title, status, message, *, severity="critical",
@@ -57,9 +68,11 @@ def pins(component):
 
 def between(components, prefix):
     by_nets = {}
+    pattern = re.compile(fr"(?:{prefix}\d+[A-Z0-9]*|{prefix}_[A-Z0-9_]+)")
+    excluded = NON_PASSIVE.get(prefix)
     for ref, component in components.items():
-        terminals = list(component["pinInfoMap"].values())
-        if re.fullmatch(fr"{prefix}\d+[A-Z0-9]*", ref) and len(terminals) == 2:
+        terminals = component["pinInfoMap"].values()
+        if len(terminals) == 2 and pattern.fullmatch(ref) and not (excluded and excluded.fullmatch(ref)):
             nets = frozenset(pin["net"] for pin in terminals)
             by_nets.setdefault(nets, []).append(ref)
     return by_nets
@@ -129,16 +142,20 @@ def _cc_conflict(start, other, ground, supply, links, components):
     return {}
 
 
-def usb_checks(components, basis, effective, omissions, connector, ground):
-    rule = "R-USBC-CC"
-    resistors = between(components, "R")
-    connectors = [connector] if connector else [
+def _usb_connectors(components, connector):
+    return [connector] if connector else [
         ref for ref, component in components.items()
         if re.fullmatch(r"USB[ -]?C|(?:USB[ -]?)?TYPE[ -]?C",
                         str(component["props"].get("Connector Type", "")), re.IGNORECASE)
         or (ref.startswith(("J", "CN", "USB", "P")) and
             {"CC1", "CC2"} <= {pin["name"].upper() for pin in pins(component)})
     ]
+
+
+def usb_checks(components, basis, effective, omissions, connector, ground):
+    rule = "R-USBC-CC"
+    resistors = between(components, "R")
+    connectors = _usb_connectors(components, connector)
     links = _zero_links(components, effective, resistors)
     supply = {pin["net"] for ref in components if ref in effective for pin in pins(components[ref])
               if pin["net"] and re.fullmatch(r"VBUS(?:[_-]?\d+)?|VCC|VDD|VDDIO", pin["name"].upper())}
@@ -235,7 +252,11 @@ def voltage_result(props, nominal):
             ratings.append(Decimal(match[1]))
     if not fields:
         return None
-    minimum = nominal * Decimal("1.5") if nominal is not None else None
+    minimum = None
+    if nominal is not None:
+        with localcontext() as context:
+            context.prec = max(context.prec, len(nominal.as_tuple().digits) + 2)
+            minimum = nominal * Decimal("1.5")
     evidence = {"ratings": fields}
     if minimum is not None:
         evidence.update(nominalVoltage=float(nominal), minimumVoltage=float(minimum))
@@ -248,9 +269,72 @@ def voltage_result(props, nominal):
     return "pass", f"额定电压满足 {minimum:g} V 的筛查阈值。", evidence
 
 
-def power_checks(components, basis, effective, omissions, ground):
+def _usb_5v_rails(components, effective, connector, ground):
+    """Recognize VBUS only where both CC nets prove a passive sink topology."""
+    from .rules_ext import _power_label
+
+    connections = defaultdict(list)
+    for ref, component in components.items():
+        for pin in pins(component):
+            connections[pin["net"]].append((ref, pin))
+    resistors = between(components, "R")
+    eligible, ambiguous = set(), set()
+    for ref in _usb_connectors(components, connector):
+        if ref not in components or ref not in effective:
+            continue
+        terminals = pins(components[ref])
+        vbus = {pin["net"] for pin in terminals if USB_VBUS.fullmatch(pin["name"])
+                and VBUS_NET.search(pin["net"])}
+        if not vbus:
+            continue
+        cc = [pin for pin in terminals if pin["name"].upper() in {"CC1", "CC2"}]
+        if (len(cc) != 2 or cc[0]["name"].upper() == cc[1]["name"].upper()
+                or cc[0]["number"] == cc[1]["number"] or cc[0]["net"] == cc[1]["net"]
+                or not any(pin["name"].upper() == "GND" and pin["net"] == ground for pin in terminals)):
+            ambiguous.update(vbus)
+            continue
+        for pin in cc:
+            net = pin["net"]
+            peers = connections[net]
+            if (len(peers) != 2 or not net or net == ground
+                    or GROUND_PIN.fullmatch(net.upper()) or _power_label(net)):
+                break
+            rd = next((other for other, _ in peers if other != ref), None)
+            if rd not in resistors.get(frozenset((net, ground)), ()) or rd not in effective:
+                break
+            props = components[rd]["props"]
+            part, schematic = effective[rd], bom_fields(props)
+            value, _ = resolve_resistor_ohms(part, props)
+            schematic_value, _ = resolve_resistor_ohms(schematic, props)
+            if (value != RD_OHMS or schematic_value != RD_OHMS or is_fuse_or_bead(rd, props)
+                    or any(part.get(field) != schematic[field] for field in ("Manufacturer Part", "Supplier Part"))):
+                break
+        else:
+            eligible.update(vbus)
+            continue
+        ambiguous.update(vbus)
+
+    for net in eligible - ambiguous:
+        for ref in {ref for ref, _ in connections[net]}:
+            part = components[ref]
+            if not ref.upper().startswith("U") and len(part["pinInfoMap"]) < 3:
+                continue
+            identities = (part["props"], effective.get(ref, {}))
+            fields = ("Manufacturer Part", "LCSC Part Name", "DeviceName", "Value")
+            if any(HIGH_VOLTAGE_USB.search(str(props.get(field) or ""))
+                   for props in identities for field in fields):
+                break
+        else:
+            yield net
+
+
+def power_checks(components, basis, effective, omissions, ground, *, rail_voltages=None, connector=None):
+    from .order_trace import parse_rail_voltage
+
     rule = "R-PWR-DECOUP"
     capacitors = between(components, "C")
+    declared_rails = {net: parse_rail_voltage(value) for net, value in (rail_voltages or {}).items()}
+    usb_rails = None
     for ref, component in components.items():
         if not ref.startswith("U") or ref in omissions:
             continue
@@ -274,6 +358,26 @@ def power_checks(components, basis, effective, omissions, ground):
             evidence = {"datasheet": props.get("Datasheet", "")}
             hint = f"按器件手册在电源轨与 {ground} 之间放置并装配去耦电容。"
             nominal = nominal_voltage(net) or nominal_voltage(pin["name"])
+            voltage_source = ""
+            declared = declared_rails.get(net)
+            conflict = declared is not None and nominal is not None and nominal != declared
+            if conflict:
+                voltage_source = "order-intent-conflict"
+            elif declared is not None:
+                nominal, voltage_source = declared, "order-intent"
+            elif nominal is None and VBUS_NET.search(net):
+                if usb_rails is None:
+                    usb_rails = set(_usb_5v_rails(components, effective, connector, ground))
+                if net in usb_rails:
+                    nominal, voltage_source = Decimal("5"), "usb-c-5v-only-topology"
+            voltage_evidence = {"voltageSource": voltage_source} if voltage_source else {}
+            if voltage_source:
+                voltage_evidence["nominalVoltage"] = float(nominal)
+                evidence.update(voltage_evidence)
+            if conflict:
+                yield finding(rule, f"{identifier}-VOLTAGE-CONFLICT", f"{ref} 轨压声明", "unknown",
+                              "声明轨压与网络名称标称电压冲突。", severity="warning", target=target,
+                              evidence=dict(voltage_evidence, declaredVoltage=float(declared)))
             candidates = capacitors.get(frozenset((net, ground)), []) if net and net != ground else []
             fitted = [cap for cap in candidates if cap in effective]
             evidence.update(capacitors=candidates, installedCapacitors=fitted)
@@ -289,7 +393,7 @@ def power_checks(components, basis, effective, omissions, ground):
                     cap_props = components[cap]["props"]
                     evidence.update(bom_evidence(cap, cap_props, basis, effective))
                     voltage = voltage_result(cap_props, nominal)
-                    fixable = (cap in basis and all(basis[cap][key] == value
+                    fixable = (not conflict and cap in basis and all(basis[cap][key] == value
                                for key, value in bom_fields(cap_props).items())
                                and (voltage is None or voltage[0] == "pass"))
                     if fixable:
@@ -300,7 +404,7 @@ def power_checks(components, basis, effective, omissions, ground):
                 status, message, hint = "pass", f"{net} 与 {ground} 之间已装配 {', '.join(fitted)}。", ""
             yield finding(rule, identifier, f"{ref} 电源去耦", status, message, target=target,
                           evidence=evidence, hint=hint, fixable=fixable)
-            if not grounded:
+            if not grounded or conflict:
                 continue
             for cap in fitted:
                 cap_props = components[cap]["props"]
@@ -310,7 +414,8 @@ def power_checks(components, basis, effective, omissions, ground):
                     yield finding(rule, f"{identifier}-VOLTAGE-{cap}", f"{cap} 去耦耐压裕量", status,
                                   f"{net} 上的 {cap} {message}", severity="warning",
                                   target=dict(target, designator=cap),
-                                  evidence=dict(bom_evidence(cap, cap_props, basis, effective), **ratings),
+                                  evidence={**bom_evidence(cap, cap_props, basis, effective),
+                                            **voltage_evidence, **ratings},
                                   hint="按器件手册选用适当耐压的电容，并核对直流偏压下的有效电容。"
                                   if status != "pass" else "")
 
@@ -366,7 +471,7 @@ def bom_checks(components, basis, effective, omissions):
                           status, message, severity=severity, target=target, evidence=evidence, hint=hint)
 
 
-def audit(evidence, connector=None, ground="GND"):
+def audit(evidence, connector=None, ground="GND", *, rail_voltages=None, external_pullups=None):
     if not isinstance(evidence, dict):
         evidence = {}
     report = {"schema": REPORT_SCHEMA}
@@ -402,10 +507,12 @@ def audit(evidence, connector=None, ground="GND"):
         checks = [variant_check("unknown", str(error))]
     else:
         checks.extend(usb_checks(components, basis, effective, omissions, connector, ground))
-        checks.extend(power_checks(components, basis, effective, omissions, ground))
+        checks.extend(power_checks(components, basis, effective, omissions, ground,
+                                   rail_voltages=rail_voltages, connector=connector))
         checks.extend(bom_checks(components, basis, effective, omissions))
         from .rules_ext import extended_checks
-        checks.extend(extended_checks(components, basis, effective, omissions, ground))
+        checks.extend(extended_checks(components, basis, effective, omissions, ground,
+                                      external_pullups=external_pullups))
         if not variant_valid or (isinstance(variant, dict) and variant.get("value") == "basis"):
             for item in checks:
                 if item["fixable"]:
